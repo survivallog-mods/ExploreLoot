@@ -5,6 +5,9 @@
 前作：`PreDisasterLoot`（灾前一键拾取，`../PreDisasterLoot/docs/superpowers/specs/2026-11-27-pre-disaster-loot-design.md`）。骨架、卡顿对策、页面契约直接沿用，本文只写差异。
 修订：v1.1（2026-12-20）——**拆除范围放宽**。作者指示：不限容器型家具，只要带拆除类操作都拆。取证据此改写 §3.4（探索图家具的四种拆除类操作），§2、§6、§7、§9、§12、§13、§14、§16、附录 A 同步。
 修订：v1.2（2026-12-20）——builder 审阅后：更正拾取型家具的原版移除时机（关背包界面时，不是切图时）并补 §7 第 2b 步；`TryAddItemToBag` 失败路径反汇编落实（§3.5、C4）；前作排除名单不照搬（§6）；C2 退路更正。
+修订：v1.6（2026-12-20）——**新增自动查看**：拾取后对本次收进背包的「查看类」剧情物品，替玩家向游戏排入它们自己的查看动作，剧情、奖励、配方解锁由游戏原生完成（§17）。
+修订：v1.5（2026-12-20）——按钮不出现的原因逐层查清并修复（游戏内追踪文件 + 游戏同构测试页实证）：① 注错页面（v1.4 已改）；② `page.js` 会在 Vue 挂载前把按钮挂进原始模板节点，随后被 Vue 丢弃——改为先确认 Vue 应用已挂载，用 MutationObserver 在挂载点出现的那一刻挂载；③ 页面就绪消息的前缀写成了单个字面量 `"2\x1ECoreUI1\x1E"`，C# 的 `\x` 贪吃十六进制，`\x1EC` 被编译成 U+01EC，前缀永远匹配不上，页面重载后从不重装——改为拼接，并在 Root 页面挂钩 `notifyPageReady`，页面变为可见之前就装好按钮；④ 切图瞬间 mod 是在页面刚开始加载、连 `<html>` 都还没解析出来时装入的（游戏内追踪：`push … -> 2|0|loading`，随后 `load` / `ready` 时仍是 `1|0`）；`page.js` 把监听器挂在 `<html>` 上，那一刻挂不上就直接放弃，之后不再重试——改为挂在 `document` 上，并且每次套用状态时也尝试挂载。全程事件驱动、无轮询。注入结果写入 `BepInEx\ExploreLoot_trace.txt`（§3.6、§10、§14、§16）。
+修订：v1.4（2026-12-20）——实机首测按钮不出现：灾后 HUD 是 `CoreUI1` 不是 `CoreUI0`，改注入 CoreUI1；按钮悬停说明改用 CoreUI1 原生 `.entry-tip`（§3.6、§9、§10、§14、§16）。用浏览器加载 CoreUI1 镜像实测，按钮出现在左下图标列。
 修订：v1.3（2026-12-20）——最终审阅后修正四处，均为反汇编 / 表数据实证：① 原版 `IsExploreMap` 比预想的宽（灾前商店、卧室也算），改为自判 `PointCategory == 2`（§3.1、§5、C1）；② 漏统计了「回收」（功能 1764，与「拆除回收」同一动作，探索图 99 处，多为非容器家具），拆除类实际是五种、164 处（§3.4、§6、§12）；③ `BatchCostItems` 对后备箱是空操作，回滚改为按实例恢复（§3.5、§7、§14）；④ `TryAddItemToBag` 不是原子的，逐组发放前重新预检，失败按发放前快照恢复（§3.5、§7）。另：确认后所在地图与扫描时不一致则不执行（§7）。
 
 决策来源说明：带「作者定」的条目出自 2026-12-20 的确认（附录 A）；带「【取舍】」的条目是设计者代做的选择，作者过目即可。
@@ -93,7 +96,10 @@
 
 ### 3.6 HUD 与通道
 
-探索时显示的 HUD 仍是 `CoreUI0`（`UI/CoreUI0/CoreUI0.html`）。左下竖排图标列 `.bottom-left > .vertical-tools`（本机 `CoreUI0.html:1756-1757`），`.bottom-left` 带 `v-show="!state.isPlanMode"`。前作按钮就插在这一列最上方，通道（`WebUIVm.RegisterCallback` + `MessageEmitted` 兜底、零 Harmony、零轮询）原样可用。
+- **灾后 HUD 是 `CoreUI1`**（`UI/CoreUI1/CoreUI1.html`，标题「灾后世界战斗阶段」，暴露值条、撤退按钮、手机 / 背包都在这页）；`CoreUI1` 是灾前 HUD。v1.0 首版照前作注入了 CoreUI1，实机按钮不可见（日志有 `状态 Explore:1004:True`，说明 C# 侧判定正确、页面注错），v1.4 改注 CoreUI1。
+- 左下竖排图标列 `.vertical-tools`（`CoreUI1.html:9556`）：`position: fixed; bottom: 90px; left: 14px`，纵向 flex、间距 12px，**自底锚定**，`v-show="!state.isPlanMode"`。原生子项依次是一次性能力、作战计划、手机、背包，都是 45×45 的 `ui-btn icon-sq interactive-btn has-entry-tip` 图标按钮。CoreUI1 没有 `.bottom-left`，也没有前作的 `.tooltip-wrapper` / `.btn-tooltip`。
+- 悬停说明是原生 `.entry-tip`：按钮带 `has-entry-tip`（`position: relative; overflow: visible`），子元素 `.entry-tip` 绝对定位在按钮右侧 53px，`.has-entry-tip:hover .entry-tip` 时才显示；标题 `.entry-tip-title`、正文 `.entry-tip-body`。
+- 通道（`WebUIVm.RegisterCallback` + `MessageEmitted` 兜底、零 Harmony、零轮询）原样可用，只是页面 id 换成 `CoreUI1`。
 
 ### 3.7 可复用的官方函数（前作已在役）
 
@@ -228,9 +234,9 @@
 
 ## 9. UI 与交互
 
-全部元素注入 `CoreUI0` iframe 内，沿用前作 `page.js` 的视觉与结构（官方同款 `ui-btn icon-sq interactive-btn` 图标方块按钮，插在 `.vertical-tools` 最上方，右侧 tooltip）。实现 page.js 视觉部分前先走 `ui-ux-pro-max`（作者全局约定）。
+全部元素注入 `CoreUI1` iframe 内。按钮用 CoreUI1 原生同款 `ui-btn icon-sq interactive-btn has-entry-tip` 图标方块按钮，插在 `.vertical-tools` 最上方（该列自底锚定，不影响手机 / 背包位置），悬停说明用原生 `.entry-tip`。实现 page.js 视觉部分前先走 `ui-ux-pro-max`（作者全局约定）。
 
-- **按钮**：图标同前作（Material Icons `move_to_inbox`），`aria-label="一键拾取"`。默认隐藏，C# 推 `on` 时显示。tooltip：「拾取本区域所有已加载楼层的地上和容器物品，并拆除可拆家具」。
+- **按钮**：图标同前作（Material Icons `move_to_inbox`），`aria-label="一键拾取"`，带 `data-interactive`。默认隐藏，C# 推 `on` 时显示。悬停说明：标题「一键拾取」，正文「拾取本区域所有已加载楼层的地上和容器物品，并拆除可拆家具」。找不到 `.vertical-tools` 时退到 `.bottom-left`（CoreUI1 没有这个类，等于按钮不出现）。
 - **点击**：发 `scan` 请求 → C# 扫描 → 回确认框或提示。
 - **确认框**：同前作样式（居中卡片 + 遮罩，点遮罩取消，只响应鼠标）。正文一段：
   - 有载具：「将拾取本区域所有已加载楼层中地上和容器里的物品（含上锁容器，不消耗开锁器和撬棍），并拆除所有带拆除操作的家具（含障碍物和门），材料直接进背包。背包装不下的进载具，仍装不下的留在原处。」
@@ -242,9 +248,9 @@
 
 ## 10. JS ↔ C# 契约
 
-页面 → C#：`window.parent.postMessage({ type: 'EL_LOOT', data: { kind }, sourcePageId: 'CoreUI0' }, '*')`（`kind` = `'scan'` / `'run'`），由 `Root.html` 中继为协议 3（`3\x1ECoreUI0\x1EEL_LOOT\x1E…`），命中 `WebUI_CoreUI0` 上通过 `WebUIVm.RegisterCallback` 注册的原生回调，注册异常时由 `IWebView.MessageEmitted` 兜底。消息 type 全局唯一。
+页面 → C#：`window.parent.postMessage({ type: 'EL_LOOT', data: { kind }, sourcePageId: 'CoreUI1' }, '*')`（`kind` = `'scan'` / `'run'`），由 `Root.html` 中继为协议 3（`3\x1ECoreUI1\x1EEL_LOOT\x1E…`），命中 `WebUI_CoreUI1` 上通过 `WebUIVm.RegisterCallback` 注册的原生回调，注册异常时由 `IWebView.MessageEmitted` 兜底。消息 type 全局唯一。
 
-C# → 页面：`ExecuteJavaScript` 进 `#CoreUI0` 的 `contentWindow` 调页面全局函数，返回 0 / 1 / 2（未就绪 / 失败 / 成功）。
+C# → 页面：`ExecuteJavaScript` 进 `#CoreUI1` 的 `contentWindow` 调页面全局函数，返回 0 / 1 / 2（未就绪 / 失败 / 成功）。
 
 | 页面全局函数 | 参数 |
 |---|---|
@@ -253,7 +259,15 @@ C# → 页面：`ExecuteJavaScript` 进 `#CoreUI0` 的 `contentWindow` 调页面
 | `__elResult({bag, trunk, demolished, left, kept, ms})` | 关确认框、恢复按钮、出结果 toast |
 | `__elToast({text})` | 恢复按钮、关确认框、出 toast |
 
-页面守卫 `window.__ElInstalled`；页面重建后由 `2\x1ECoreUI0\x1E` 触发重装与状态推送。请求在 `ElRunner.Update` 里执行（主线程，执行完立即休眠）。生命周期订阅同前作：`LoadingEnd` / `BattleLoadReady` / `MapJumpFinished` / `UpdateMapConfigId` / `DisasterTransitionStart`。世界状态离开灾后时退订 WebView 并休眠；灾后内部切图只重推状态（状态签名含地图 id）。
+页面守卫 `window.__ElInstalled`；页面重建后由 `2\x1ECoreUI1\x1E` 触发重装与状态推送。请求在 `ElRunner.Update` 里执行（主线程，执行完立即休眠）。生命周期订阅同前作：`LoadingEnd` / `BattleLoadReady` / `MapJumpFinished` / `UpdateMapConfigId` / `DisasterTransitionStart`。世界状态离开灾后时退订 WebView 并休眠；灾后内部切图只重推状态（状态签名含地图 id）。
+
+页面重载与挂载时机（v1.5，全部事件驱动）：
+
+- 进入探索时 `Root.html` 会给 CoreUI1 换 URL，等于**整页重载**；游戏内追踪证实，切图事件到来时新页面已在加载中（`readyState=loading`，Vue 尚未挂载）。
+- `page.js` 不能在那时直接找挂载点：Vue 挂载前 `.vertical-tools` 是原始模板节点，Vue 挂载会把它整个换掉。所以 `mount()` 先确认 `#app.__vue_app__` 已存在；挂载点还没出现时用 MutationObserver 监听、节点插入的同一刻挂载。监听器必须挂在 `document` 上：装入时 `<html>` 可能还不存在，挂 `documentElement` 会直接失败（游戏内追踪实证，v1.5 之前的写法）。`__elState` 每次套用状态时也调用 `ensureMount()`。页面自报就绪在 Vue 挂载 100 ms 之后，按钮早于页面可见。
+- 页面就绪消息 `2␟CoreUI1␟…` → 强制同步（重装 + 重推状态）。C# 里这个前缀**必须用拼接**（`"2\x1E" + PageId + "\x1E"`）：单个字面量 `"2\x1ECoreUI1\x1E"` 里的 `\x1EC` 会被编译成 U+01EC，永远匹配不上（v1.0–v1.4 因此从不重装；PreDisasterLoot 的 Injector.cs 有同样写法）。
+- 另在 Root 页面挂钩 `window.notifyPageReady`：游戏在这个函数里让页面变可见，挂钩在调用原函数**之前**重装并套用最近一次状态，所以页面显示出来的第一帧就带着按钮。兜底：`#CoreUI1` 的 `load` 事件、`#iframe-container` 的 MutationObserver（iframe 被重建时重新挂钩）。Root 自身重载时由 `1␟` 消息触发重挂钩。
+- 注入脚本返回 `r|已挂载|readyState|iframe display|iframe visibility`，异常返回 `ERR:信息`；Root 挂钩通过 `3␟CoreUI1␟EL_LOOT_UI␟{…}` 把每次重装结果报回 C#。结果追加到 `BepInEx\ExploreLoot_trace.txt`（游戏日志退出时会丢尾部，排查按钮问题以这个文件为准）。
 
 ## 11. 工程结构与配置
 
@@ -326,7 +340,7 @@ C# → 页面：`ExecuteJavaScript` 进 `#CoreUI0` 的 `contentWindow` 调页面
 
 | 风险 | 处置 |
 |---|---|
-| 游戏更新改了 `.vertical-tools` 结构 | 挂载兜底链 `.vertical-tools` → `.bottom-left` 开头；都找不到则按钮不出现，日志一次性 warning |
+| 游戏更新改了 `.vertical-tools` 结构，或把 HUD 换了页 | 找不到挂载点则按钮不出现（`.bottom-left` 兜底在 CoreUI1 里不生效）；日志里 `[ElLoot] 状态` 行仍能看到判定结果 |
 | 批量标志读写失败 | 不置位即等同不合并（功能不变、可能变慢），恢复放在 `finally` |
 | 执行中抛异常 | 整体 `try/finally` 保证出窗与锁标志收尾；结果按已发生的计数推送 |
 | 材料发出一部分后放不下 | 按发放前的实例快照恢复（新增实例移除、增量递减），再试后备箱；两处都不行则不拆。恢复自身抛异常只记一次 warning |
@@ -362,7 +376,7 @@ C# → 页面：`ExecuteJavaScript` 进 `#CoreUI0` 的 `contentWindow` 调页面
 - `VehicleConfig`：`HasVehicle`（99179）、`TrunkOwnerId`
 - `EventDispatcher.RegisterNotify_Global`（`EnumNotify_Common.LoadingEnd`、`EnumNotify_Lifecycle.BattleLoadReady`、`EnumNotify_MapJump.MapJumpFinished`、`EnumNotify_MapJump.UpdateMapConfigId`、`EnumNotify_Disaster.DisasterTransitionStart`）
 - `WebUILayer.PageMap`、`WebUIVm.RegisterCallback`、`Vuplex.WebView.IWebView.MessageEmitted`、`SceneManager.sceneLoaded`
-- WebUI：`CoreUI0` 页 `.bottom-left > .vertical-tools`、`.icon-svg`、`.btn-tooltip--right`；`Root.html` 协议 2 / 3 中继
+- WebUI：`CoreUI1` 页 `.vertical-tools`、`.ui-btn.icon-sq.interactive-btn`、`.has-entry-tip` / `.entry-tip` / `.entry-tip-title` / `.entry-tip-body`、`.icon-svg`；`Root.html` 协议 2 / 3 中继
 
 ---
 
@@ -387,3 +401,32 @@ C# → 页面：`ExecuteJavaScript` 进 `#CoreUI0` 的 `contentWindow` 调页面
 | 「回收」（最终审阅提出） | 功能 1764 与「拆除回收」同一动作、文案「拆解后回收部分材料」，按作者「带拆除操作都拆」计入拆除类：显示器、笔记本电脑、洗手台、微波炉等 99 处会拆（设计者代定，作者可否决） |
 | 材料回滚（最终审阅提出） | 改为按实例恢复；`BatchCostItems` 对后备箱无效（反汇编），弃用 |
 | 进度 | 不记进度，每次点击全量重扫（设计者代定） |
+
+## 17. 自动查看（v1.6）
+
+作者 2026-12-20 提出：有些物品附带查看事件，没有执行会导致剧情无法触发、配方无法解锁，希望一键拾取时一起自动执行。
+
+### 17.1 事实（表数据 12-05 快照 + 反汇编）
+
+- 带剧情的物品 = `Config_Item.Story > 0`，共 57 种；剧情本体在 `Config_Story`（正文、内心想法、按钮文案、可选 `RewardSetId`）。背包里这类物品带放大镜标记。
+- 每种物品有专属的使用动作 `Config_Item.UseAction`（id ≥ `ActionManager.ItemUseActionIdStart = 100000000`），动作名如「观察 病历碎片·门诊」「查看 退伍军人的信」「阅读 工作台使用手册」。
+- 原版查看 = 一个 60 游戏分钟的动作（`Config_Action.ActionType == 3`，`IsStop`，行为树 `Action/Item_Bar_Default`），结束时节点 `AE_EatFinished` 调 `ItemManager.UseItem(userId, itemId)`：按需消耗、跑物品效果、盖「已获得」标记（`TryStampObtainTag → TryUnlockObtainRecipes`，配方的获得解锁挂在这里）、通知动态事件。剧情弹窗由动作流程中的某一步发出通知 `EnumNotify_ItemBag.TriggerUIOpen(3034)` 打开，发送点被内联，静态查不到具体位置——因此**不能**只调 `UseItem` 来代替整个动作。
+- 「查看类」的判定：`Story > 0`，且 `UseAction` 对应的 `Config_Action` 满足 `ActionType == 3` 且 `Name_Local` 非空。57 种里符合的 38 种（观察 / 查看 / 阅读 / 听）。排除：吃、投掷、拆封、回收、架设、拆开，以及 6 种没有使用动作的（没写完的信、老旧的军牌等）和 2 种动作未命名的（撬棍、叮当罐子）。
+- 玩家请求「对目标执行动作」的官方入口 = 通知 `EnumNotify_MapJump.CrossFloorMainActionsRequest(13001)(目标楼层, 动作 id 数组, 目标 id, 位置, 朝向)` → `BattleLogicWorld.OnCrossFloorMainActionsRequest` → `ActionCacheComponent.AddAction` → `DoActionCache`。`DailyRoutine` 的 `ActionDispatch.DispatchOfficialFurnitureEvent` 用同一入口在家具功能上实机跑通。物品使用动作按 **配置 id**（动作 id 派生）识别，不依赖目标实例。
+- 带剧情的家具（探索图 70 处）走另一条路：选中菜单里的「查看剧情」按钮（`BattleSelectBtnType.ViewStory`），点击后的触发调用未定位，本版不做。
+
+### 17.2 设计
+
+- 时机：拾取执行完（地面、容器、拾取型收尾、拆除之后）统一排队。
+- 对象：本次执行**新进背包**的查看类物品——执行前记下背包里的实例 id，执行后背包里不在其中的、且符合查看类判定的物品。只处理背包里的；进了载具后备箱的不处理。探索图里的查看类物品堆叠上限都是 1，不存在并入旧堆而漏判。
+- 每件先走原版的使用前校验 `ItemManager.VerifyItemUse(itemId, itemConfigId, out 原因)`，不通过的不排（追踪文件记一行原因）。
+- 排队：`CrossFloorMainActionsRequest(主角所在楼层, [UseAction], 0, 主角位置, 主角朝向)`，逐件发。之后由游戏按原版节奏依次执行：读条、弹剧情、结算。动作速度跟随游戏与其他 mod（如 QuickAction）的设置。
+- 结果提示追加「已排队查看 N 件」；日志行追加 `查看=N`。
+- 不做的事：不强制完成动作（`ActionComponent.CompleteCurrentAction` 的结算路径未实证，盲调有风险）；不自己调 `UseItem`；不处理非查看类的带剧情物品；不处理家具剧情。
+- 实机校准点 C12：排队后主角确实逐件执行查看并弹出剧情；若追踪文件里 `view sent=N/N … queue=` 队列长度为 0，说明目标 id 应改传物品实例 id。
+
+### 17.3 本版未解决
+
+- 瞬时查看：需要一个逐帧的「排队 → 等动作开始 → 立即结算 → 等剧情窗口关闭」的状态机，其中「立即结算」与「剧情窗口是否排队」都未实证，留待实机确认动作排队可用后再评估。
+- 带剧情家具的剧情：`ViewStory` 按钮的触发调用未定位。
+

@@ -606,4 +606,13 @@ Task 1–7 交付的版本经一次独立整体审阅，发现两处会复制材
 - **材料发放与回滚**（Task 3）：`BatchCostItems` 对后备箱 owner 取不到物品（`GetAllAvailableItems` 第一步 `GetAgent` 失败），弃用；`TryAddItemToBag` 对堆叠上限 1 的材料逐件放入，放一半也只返回失败。`LootDemolish` 改为：发放前记目标包的实例快照（实例 id → 件数），逐组先 `CanBagAcceptNewItem` 再发，任一组不成立按快照恢复（`ForceRemoveItem` / `ReduceItemCountByInstance`），再试后备箱，两处都不行不拆；拆除抛异常且家具实体仍在（`Am.GetAgent` 非空）时同样恢复，实体已不在则视为已拆。
 - **确认后跨图**（Task 4）：`LootEngine` 记下扫描时的地图 id，执行时不一致按 `unavailable` 处理（Review Focus 1 的「切图」一支）。
 - **拆除类口径的事实更正**（Task 2 / Task 6 文档）：功能 1764「回收」与「拆除回收」用同一动作（1943，`EffectConfigID` 199），探索图 99 处且多数不是容器家具；拆除类实际是五种、164 处。spec §3.1 / §3.4 / §3.5 / §6 / §7 / §12 / §13、`VERIFY.md`「拆除」一节、`DESIGN.md` §1 / §4 已改。Task 2 Step 4 与 Task 3 Step 3 里「洗手台原样保留」的核对项作废。
-- **验证**：标准构建 0 警告 0 错误；`release.ps1 -PackageOnly` 重新出包；page.js 未改动。实机核对项新增三条（背包剩 3 格点打印机、后备箱也快满、确认框开着切图），见 `VERIFY.md`。
+- **页面改为 `CoreUI1`（实机首测后）**：灾后 HUD 是 `CoreUI1`，不是前作的 `CoreUI0`。Task 5 里所有 `CoreUI0` 字样按 `CoreUI1` 执行；page.js 的按钮改成 CoreUI1 原生写法（`has-entry-tip` + `.entry-tip`，前作的 `.tooltip-wrapper` / `.btn-tooltip` 在 CoreUI1 里不存在），`sourcePageId` 为 `'CoreUI1'`。
+- **按钮不出现的四层修复（二次实测后，作者否决了轮询方案）**：① `Injector.cs` 的页面就绪 / 消息前缀改为拼接（单个字面量 `"2\x1ECoreUI1\x1E"` 因 C# `\x` 贪吃被编译成 U+01EC，从未匹配）；② Root 页面挂钩：`EnsureRootHook` 包装 `window.notifyPageReady`，页面可见前重装，另挂 iframe `load` 与容器 MutationObserver 兜底，挂钩经 `EL_LOOT_UI` 消息回报结果；③ `page.js` 等 Vue 应用挂载后挂载，挂载点未出现时用 MutationObserver。`ElRunner` 不保持唤醒，无轮询。注入结果写入 `BepInEx\ExploreLoot_trace.txt`。Task 5 Step 2 / Step 3 里对应的写法以本条为准。 ④ 游戏内追踪显示切图瞬间 mod 装在页面刚开始加载、`<html>` 尚不存在时，`page.js` 把监听器挂在 `documentElement` 上直接失败且无重试——改为挂 `document`，`__elState` 套用状态时也调用 `ensureMount()`。
+- **验证**：标准构建 0 警告 0 错误；游戏同构测试页（外层页按 Root 行为隐藏 / 显示 `#CoreUI1`，页面就绪时探测按钮）实测：整页重载、iframe 销毁重建、切图竞态，以及页面加载中三种注入时机（`<html>` 未解析 / 只有头部 / 有 body 但 Vue 未挂载）下，页面变为可见的那一刻按钮均已存在；`release.ps1 -PackageOnly` 重新出包。
+
+---
+
+## 追记（2026-12-20）：自动查看
+
+作者提出物品附带查看事件、未执行会导致剧情不触发与配方不解锁，指示一起自动执行。新增 `LootStories.cs`（Task 4 之后追加，不在原计划内）：`LootEngine.Run` 在搬运前 `LootStories.Snapshot`、全部搬运与拆除后 `LootStories.Enqueue`；`LootResult` 增加 `Read`，推送 JSON 与 toast 追加「已排队查看 N 件」。做法是排入物品自己的原版查看动作（官方请求 `CrossFloorMainActionsRequest`），不是瞬时结算——原因见 spec §17.1。实机校准点 C12。
+
