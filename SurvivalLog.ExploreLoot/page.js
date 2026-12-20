@@ -41,7 +41,7 @@
     }
 
     function request(kind) {
-        window.parent.postMessage({ type: 'EL_LOOT', data: { kind: kind }, sourcePageId: 'CoreUI0' }, '*');
+        window.parent.postMessage({ type: 'EL_LOOT', data: { kind: kind }, sourcePageId: 'CoreUI1' }, '*');
     }
 
     function setBusy(on) {
@@ -93,6 +93,7 @@
         if (demolished > 0) text += '，拆除 ' + demolished + ' 件家具';
         if (left > 0) text += '，' + left + ' 件留在原处';
         if (kept > 0) text += '，' + kept + ' 件家具未拆';
+        if (r.read > 0) text += '，已排队查看 ' + (r.read | 0) + ' 件';
         return text;
     }
 
@@ -122,25 +123,28 @@
 
     function mount() {
         if (document.getElementById('ellLootBtn')) return true;
-        var host = document.querySelector('.vertical-tools') || document.querySelector('.bottom-left');
+        var app = document.getElementById('app');
+        var host = (app && app.__vue_app__ && document.querySelector('.vertical-tools')) || document.querySelector('.bottom-left');
         if (!host || !document.body) return false;
-        var css = document.createElement('style');
-        css.textContent = CSS;
-        (document.head || document.documentElement).appendChild(css);
+        if (!document.getElementById('ellCss')) {
+            var css = document.createElement('style');
+            css.id = 'ellCss';
+            css.textContent = CSS;
+            (document.head || document.documentElement).appendChild(css);
+        }
         wrap = document.createElement('div');
-        wrap.className = 'tooltip-wrapper';
         wrap.id = 'ellWrap';
         wrap.style.display = lastOn ? '' : 'none';
         wrap.innerHTML = ''
-            + '<button id="ellLootBtn" class="ui-btn icon-sq interactive-btn" aria-label="一键拾取">'
+            + '<button id="ellLootBtn" class="ui-btn icon-sq interactive-btn has-entry-tip" data-interactive aria-label="一键拾取">'
             + '<svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true">'
             + '<path d="' + ICON + '"></path>'
             + '</svg>'
-            + '</button>'
-            + '<div class="btn-tooltip btn-tooltip--right">'
-            + '<div class="tip-name">一键拾取</div>'
-            + '<div class="tip-desc">拾取本区域所有已加载楼层的地上和容器物品，并拆除可拆家具</div>'
-            + '</div>';
+            + '<div class="entry-tip">'
+            + '<div class="entry-tip-title">一键拾取</div>'
+            + '<div class="entry-tip-body">拾取本区域所有已加载楼层的地上和容器物品，并拆除可拆家具</div>'
+            + '</div>'
+            + '</button>';
         btn = wrap.getElementsByTagName('button')[0];
         btn.addEventListener('click', function () {
             setBusy(true);
@@ -150,10 +154,27 @@
         return true;
     }
 
+    var mountObserver = null;
+
+    function ensureMount() {
+        if (mount()) return true;
+        if (mountObserver || !window.MutationObserver) return false;
+        mountObserver = new MutationObserver(function () {
+            if (!mount()) return;
+            mountObserver.disconnect();
+            mountObserver = null;
+        });
+        mountObserver.observe(document, { childList: true, subtree: true });
+        return false;
+    }
+
+    window.__ellMount = function () { return ensureMount(); };
+
     window.__elState = function (s) {
         var on = !!(s && s.on);
         lastOn = on;
         if (s && typeof s.diag === 'string') window.__elDiagText = s.diag;
+        ensureMount();
         if (wrap) wrap.style.display = on ? '' : 'none';
         if (!on) closeAsk();
     };
@@ -175,9 +196,5 @@
         showToast(t && t.text ? t.text : '');
     };
 
-    var tries = 0;
-    var timer = setInterval(function () {
-        if (mount() || ++tries >= 40) clearInterval(timer);
-    }, 250);
-    mount();
+    ensureMount();
 })();

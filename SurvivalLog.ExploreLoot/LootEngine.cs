@@ -21,6 +21,7 @@ internal sealed class LootResult
     public int MatCount;
     public int Left;
     public int Kept;
+    public int Read;
     public long Ms;
 }
 
@@ -106,10 +107,12 @@ internal static class LootEngine
         BatchGuard.Enter(ctx.Dim);
         try
         {
+            LootStories.Snapshot(ctx);
             TakeGround(ctx, snap, r);
             TakeBoxes(ctx, snap, r);
             CleanupPickupOnly(ctx, snap);
             TakeDemolish(ctx, snap, r);
+            r.Read = LootStories.Enqueue(ctx);
         }
         catch (Exception e)
         {
@@ -122,7 +125,7 @@ internal static class LootEngine
         }
         r.Ms = sw.ElapsedMilliseconds;
         ExploreLootPlugin.Log.LogInfo("[ElLoot] 完成 背包=" + r.Bag + " 载具=" + r.TrunkCount + " 拆除=" + r.Demolished + " 材料=" + r.MatCount
-            + " 留原处=" + r.Left + " 未拆=" + r.Kept + " 耗时=" + r.Ms + "ms");
+            + " 留原处=" + r.Left + " 未拆=" + r.Kept + " 查看=" + r.Read + " 耗时=" + r.Ms + "ms");
         return r;
     }
 

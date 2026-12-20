@@ -1,5 +1,7 @@
 using System;
+using System.IO;
 using System.Reflection;
+using BepInEx;
 using GameCore.HotUpdate;
 using GameCore.HotUpdate.Battle.Logic;
 using GameCore.HotUpdate.ReduxUI;
@@ -14,9 +16,23 @@ internal static class Injector
 {
     private const string ResourceName = "SurvivalLog.ExploreLoot.page.js";
     private const long EventEntityId = -0x50454C01L;
+    private const string PageId = "CoreUI1";
     private const string MsgType = "EL_LOOT";
-    private const string CoreUiReadyPrefix = "2\x1ECoreUI0\x1E";
-    private const string CoreUiMsgPrefix = "3\x1ECoreUI0\x1E" + MsgType + "\x1E";
+    private const string UiTraceType = "EL_LOOT_UI";
+    private const string CoreUiReadyPrefix = "2\x1E" + PageId + "\x1E";
+    private const string CoreUiMsgPrefix = "3\x1E" + PageId + "\x1E" + MsgType + "\x1E";
+    private const string CoreUiTracePrefix = "3\x1E" + PageId + "\x1E" + UiTraceType + "\x1E";
+    private const string TraceFile = "ExploreLoot_trace.txt";
+
+    private const string InstallBody =
+        "try{" +
+        "var f=document.getElementById('" + PageId + "');if(!f||!f.contentWindow)return 'ERR:noframe';" +
+        "var w=f.contentWindow;var r=1;" +
+        "if(!w.__ElInstalled){w.eval(__EL_PAGEJS__);r=2;}" +
+        "if(typeof w.__elState!=='function')return 'ERR:noapi';" +
+        "if(__EL_STATE__)w.__elState(__EL_STATE__);" +
+        "return r+'|'+(w.document.getElementById('ellLootBtn')?'1':'0')+'|'+w.document.readyState+'|'+(f.style.display||'')+'|'+(f.style.visibility||'');" +
+        "}catch(e){return 'ERR:'+(e&&e.message?e.message:String(e));}";
 
     private static string _pageJsJson;
     private static bool _pageJsWarned;
@@ -25,12 +41,14 @@ internal static class Injector
     private static bool _warnHook;
     private static bool _installed;
     private static bool _postDisaster;
+    private static bool _rootHookReady;
     private static bool _lastOn;
     private static bool _syncPending;
     private static bool _forceInstall;
     private static bool _coreUiCallbackBound;
     private static string _stateSig = "";
     private static string _loggedSig = "";
+    private static string _lastTrace = "";
     private static long _activeWorldId;
     private static long _sleepWorldId;
     private static IntPtr _dispatcherPtr;
@@ -197,6 +215,7 @@ internal static class Injector
         var web = GetWebView();
         if (web == null) return;
         if (_pageJsJson == null && !LoadPageJs()) return;
+        EnsureRootHook(web);
 
         var diag = sig + " | " + LootContextResolver.Describe(ctx);
         if (sig != _loggedSig)
@@ -207,25 +226,56 @@ internal static class Injector
 
         var stateArg = "{\"on\":" + Bool(on) + ",\"diag\":\"" + JsEscape(diag) + "\"}";
         var script =
-            "(function(){var f=document.getElementById('CoreUI0');" +
-            "if(!f||!f.contentWindow)return 0;" +
-            "var w=f.contentWindow;var r=1;" +
-            "if(!w.__ElInstalled){w.eval(" + _pageJsJson + ");r=2;}" +
-            "if(typeof w.__elState==='function')w.__elState(" + stateArg + ");" +
-            "return r;})()";
+            "(function(){" +
+            "var st=" + stateArg + ";window.__ElRootState=st;" +
+            "if(typeof window.__ElRootInstall==='function')return window.__ElRootInstall();" +
+            InstallBody.Replace("__EL_PAGEJS__", _pageJsJson).Replace("__EL_STATE__", "st") +
+            "})()";
         try
         {
             web.ExecuteJavaScript(script, DelegateSupport.ConvertDelegate<Il2CppSystem.Action<string>>(
-                new Action<string>(s =>
-                {
-                    if (s == "1" || s == "2")
-                    {
-                        _stateSig = sig;
-                        _lastOn = on;
-                    }
-                })));
+                new Action<string>(s => OnStateAck(s, sig, on))));
         }
         catch (Exception e) { WarnOnce(ref _warnInstall, "注入异常", e); }
+    }
+
+    private static void EnsureRootHook(IWebView web)
+    {
+        if (_rootHookReady) return;
+        var js =
+            "(function(){try{" +
+            "if(window.__ElRootHook)return '2';" +
+            "window.__ElRootHook=true;window.__ElRootState=null;window.__ElRootPageJs=" + _pageJsJson + ";" +
+            "window.__ElRootInstall=function(){" + InstallBody.Replace("__EL_PAGEJS__", "window.__ElRootPageJs").Replace("__EL_STATE__", "window.__ElRootState") + "};" +
+            "var report=function(ev){try{if(window.vuplex&&window.vuplex.postMessage)window.vuplex.postMessage('3\\x1E" + PageId + "\\x1E" + UiTraceType + "\\x1E'+JSON.stringify({ev:ev,r:window.__ElRootInstall()}));}catch(e){}};" +
+            "var orig=window.notifyPageReady;" +
+            "window.notifyPageReady=function(id){var ret=orig?orig.apply(this,arguments):undefined;if(id==='" + PageId + "')report('ready');return ret;};" +
+            "var hookFrame=function(n){if(n&&n.id==='" + PageId + "')n.addEventListener('load',function(){report('load');});};" +
+            "hookFrame(document.getElementById('" + PageId + "'));" +
+            "var c=document.getElementById('iframe-container')||document.body;" +
+            "if(window.MutationObserver&&c)new MutationObserver(function(ms){for(var i=0;i<ms.length;i++)for(var j=0;j<ms[i].addedNodes.length;j++)hookFrame(ms[i].addedNodes[j]);}).observe(c,{childList:true});" +
+            "return '1';" +
+            "}catch(e){return 'ERR:'+(e&&e.message?e.message:String(e));}})()";
+        try
+        {
+            web.ExecuteJavaScript(js, DelegateSupport.ConvertDelegate<Il2CppSystem.Action<string>>(
+                new Action<string>(s =>
+                {
+                    _rootHookReady = s == "1" || s == "2";
+                    Trace("roothook -> " + (s ?? "null"));
+                })));
+        }
+        catch (Exception e) { WarnOnce(ref _warnInstall, "根页面挂钩异常", e); }
+    }
+
+    private static void OnStateAck(string s, string sig, bool on)
+    {
+        if (s != null && (s[0] == '1' || s[0] == '2'))
+        {
+            _stateSig = sig;
+            _lastOn = on;
+        }
+        Trace("push on=" + Bool(on) + " " + sig + " -> " + (s ?? "null"));
     }
 
     private static void AttachWebView()
@@ -247,6 +297,7 @@ internal static class Injector
 
     private static void DetachWebView()
     {
+        _rootHookReady = false;
         if (_webView == null || _webMessageHandler == null)
         {
             _webView = null;
@@ -264,7 +315,7 @@ internal static class Injector
         {
             if (!BaseSingleton<ReduxUISystem>.IsInstanceCreated) return;
             var map = BaseSingleton<ReduxUISystem>.Instance?.GetWebUILayer()?.PageMap;
-            if (map == null || !map.TryGetValue("CoreUI0", out var vm) || vm == null) return;
+            if (map == null || !map.TryGetValue(PageId, out var vm) || vm == null) return;
             if (vm.Pointer == _boundVmPtr && _coreUiCallbackBound) return;
 
             _coreUiCallbackHandler ??= DelegateSupport.ConvertDelegate<Il2CppSystem.Action<string>>(
@@ -276,7 +327,7 @@ internal static class Injector
         catch (Exception e)
         {
             _coreUiCallbackBound = false;
-            WarnOnce(ref _warnHook, "CoreUI0 回调绑定异常（已切消息兜底）", e);
+            WarnOnce(ref _warnHook, PageId + " 回调绑定异常（已切消息兜底）", e);
         }
     }
 
@@ -292,6 +343,11 @@ internal static class Injector
         var msg = e?.Value;
         if (string.IsNullOrEmpty(msg) || msg.Length < 2 || msg[1] != '\x1E') return;
         char kind = msg[0];
+        if (kind == '3' && msg.StartsWith(CoreUiTracePrefix, StringComparison.Ordinal))
+        {
+            Trace("page " + msg.Substring(CoreUiTracePrefix.Length));
+            return;
+        }
         if (kind == '2' && msg.StartsWith(CoreUiReadyPrefix, StringComparison.Ordinal))
         {
             ClearCallbackBind();
@@ -300,6 +356,7 @@ internal static class Injector
         }
         if (kind == '1')
         {
+            _rootHookReady = false;
             ClearCallbackBind();
             ScheduleSync(true);
             return;
@@ -349,7 +406,7 @@ internal static class Injector
     internal static void PushResult(LootResult r)
     {
         Push("__elResult", "{\"bag\":" + r.Bag + ",\"trunk\":" + r.TrunkCount + ",\"demolished\":" + r.Demolished
-            + ",\"left\":" + r.Left + ",\"kept\":" + r.Kept + ",\"ms\":" + r.Ms + "}");
+            + ",\"left\":" + r.Left + ",\"kept\":" + r.Kept + ",\"read\":" + r.Read + ",\"ms\":" + r.Ms + "}");
     }
 
     internal static void PushDiag(string text)
@@ -359,7 +416,7 @@ internal static class Injector
             var web = GetWebView();
             if (web == null) return;
             web.ExecuteJavaScript(
-                "(function(){var f=document.getElementById('CoreUI0');var w=f&&f.contentWindow;" +
+                "(function(){var f=document.getElementById('" + PageId + "');var w=f&&f.contentWindow;" +
                 "if(w&&w.__ElInstalled)w.__elDiagText=\"" + JsEscape(text ?? "") + "\";})()", null);
         }
         catch { }
@@ -382,11 +439,11 @@ internal static class Injector
             var web = GetWebView();
             if (web == null) return;
             var js =
-                "(function(){try{var f=document.getElementById('CoreUI0');if(!f||!f.contentWindow)return 0;" +
+                "(function(){try{var f=document.getElementById('" + PageId + "');if(!f||!f.contentWindow)return 0;" +
                 "var w=f.contentWindow;if(!w.__ElInstalled)return 0;if(typeof w." + func + "!=='function')return 1;" +
                 "w." + func + "(" + args + ");return 2;}catch(e){return 1}})()";
             web.ExecuteJavaScript(js, DelegateSupport.ConvertDelegate<Il2CppSystem.Action<string>>(
-                new Action<string>(s => { if (s == "1") WarnOnce(ref _warnPush, "推送失败: " + func, null); })));
+                new Action<string>(s => { if (s != "2") Trace("push " + func + " -> " + (s ?? "null")); })));
         }
         catch (Exception e) { WarnOnce(ref _warnPush, "推送异常: " + func, e); }
     }
@@ -427,6 +484,17 @@ internal static class Injector
         if (flag) return;
         flag = true;
         ExploreLootPlugin.Log.LogWarning("[ElLoot] " + what + (e != null ? ": " + e.Message : ""));
+    }
+
+    internal static void Trace(string line)
+    {
+        try
+        {
+            if (line == _lastTrace) return;
+            _lastTrace = line;
+            File.AppendAllText(Path.Combine(Paths.BepInExRootPath, TraceFile), "[" + DateTime.Now.ToString("HH:mm:ss") + "] " + line + "\n");
+        }
+        catch { }
     }
 
     internal static IWebView GetWebView()
