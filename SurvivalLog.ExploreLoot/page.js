@@ -5,9 +5,10 @@
     var TOAST_MS = 3000;
     var TOAST_OUT_MS = 120;
     var BUSY_WATCHDOG_MS = 15000;
-    var TEXT_BODY = '将拾取本区域所有已加载楼层中地上和容器里的物品（含上锁容器，不消耗开锁器和撬棍），并拆除所有带拆除操作的家具（含障碍物和门），材料直接进背包。';
     var TEXT_TAIL_TRUNK = '背包装不下的进载具，仍装不下的留在原处。';
     var TEXT_TAIL_BAG = '背包装不下的留在原处。';
+    var TEXT_TIP = '拾取本区域所有已加载楼层的地上和容器物品';
+    var TEXT_TIP_DEMOLISH = '，并拆除可拆家具';
     var ICON = 'M19 3H4.99c-1.11 0-1.98.9-1.98 2L3 19c0 1.1.88 2 1.99 2H19c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 12h-4c0 1.66-1.35 3-3 3s-3-1.34-3-3H4.99V5H19v10zm-3-5h-2V7h-4v3H8l4 4 4-4z';
 
     var CSS = ''
@@ -35,6 +36,7 @@
     var toastOutTimer = null;
     var busyTimer = null;
     var lastOn = false;
+    var lastDemolish = true;
 
     function $(id) {
         return overlay ? overlay.querySelector('#' + id) : null;
@@ -60,10 +62,26 @@
         ask.style.display = 'none';
     }
 
-    function openAsk(hasTrunk) {
+    function askText(a) {
+        var openLock = !(a && a.openLock === false);
+        var openPry = !(a && a.openPry === false);
+        var text = '将拾取本区域所有已加载楼层中地上和容器里的物品';
+        if (openLock && openPry) text += '（含上锁容器，不消耗开锁器和撬棍）';
+        else if (openPry) text += '（上锁的容器不动，需撬开的不用撬棍直接打开）';
+        else if (openLock) text += '（需撬开的容器不动，上锁的不用开锁器直接打开）';
+        else text += '（上锁和需撬开的容器不动）';
+        if (a && a.demolishOn) text += '，并拆除所有带拆除操作的家具（含障碍物和门），材料直接进背包';
+        return text + '。';
+    }
+
+    function tipText() {
+        return TEXT_TIP + (lastDemolish ? TEXT_TIP_DEMOLISH : '');
+    }
+
+    function openAsk(a) {
         ensureOverlay();
         if (!overlay) return;
-        $('ellAskBody').textContent = TEXT_BODY + (hasTrunk ? TEXT_TAIL_TRUNK : TEXT_TAIL_BAG);
+        $('ellAskBody').textContent = askText(a) + (a && a.trunk ? TEXT_TAIL_TRUNK : TEXT_TAIL_BAG);
         $('ellAsk').style.display = 'flex';
     }
 
@@ -88,12 +106,13 @@
         var demolished = r.demolished | 0;
         var left = r.left | 0;
         var kept = r.kept | 0;
-        var text = (picked === 0 && demolished === 0) ? '背包已满，物品留在原地' : '拾取 ' + picked + ' 件';
+        var story = r.story | 0;
+        var text = (picked === 0 && demolished === 0 && story === 0) ? '背包已满，物品留在原地' : '拾取 ' + picked + ' 件';
         if (trunk > 0) text += '，其中载具 ' + trunk + ' 件';
         if (demolished > 0) text += '，拆除 ' + demolished + ' 件家具';
         if (left > 0) text += '，' + left + ' 件留在原处';
         if (kept > 0) text += '，' + kept + ' 件家具未拆';
-        if (r.read > 0) text += '，已排队查看 ' + (r.read | 0) + ' 件';
+        if (story > 0) text += '，已打开 ' + story + ' 段剧情';
         return text;
     }
 
@@ -142,7 +161,7 @@
             + '</svg>'
             + '<div class="entry-tip">'
             + '<div class="entry-tip-title">一键拾取</div>'
-            + '<div class="entry-tip-body">拾取本区域所有已加载楼层的地上和容器物品，并拆除可拆家具</div>'
+            + '<div class="entry-tip-body" id="ellTipBody">' + tipText() + '</div>'
             + '</div>'
             + '</button>';
         btn = wrap.getElementsByTagName('button')[0];
@@ -173,6 +192,9 @@
     window.__elState = function (s) {
         var on = !!(s && s.on);
         lastOn = on;
+        lastDemolish = !(s && s.demolish === false);
+        var tip = document.getElementById('ellTipBody');
+        if (tip) tip.textContent = tipText();
         if (s && typeof s.diag === 'string') window.__elDiagText = s.diag;
         ensureMount();
         if (wrap) wrap.style.display = on ? '' : 'none';
@@ -181,7 +203,7 @@
 
     window.__elAsk = function (a) {
         setBusy(false);
-        openAsk(!!(a && a.trunk));
+        openAsk(a);
     };
 
     window.__elResult = function (r) {

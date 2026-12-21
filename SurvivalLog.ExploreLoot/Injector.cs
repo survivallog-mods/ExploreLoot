@@ -1,7 +1,4 @@
 using System;
-using System.IO;
-using System.Reflection;
-using BepInEx;
 using GameCore.HotUpdate;
 using GameCore.HotUpdate.Battle.Logic;
 using GameCore.HotUpdate.ReduxUI;
@@ -14,7 +11,6 @@ namespace SurvivalLog.ExploreLoot;
 
 internal static class Injector
 {
-    private const string ResourceName = "SurvivalLog.ExploreLoot.page.js";
     private const long EventEntityId = -0x50454C01L;
     private const string PageId = "CoreUI1";
     private const string MsgType = "EL_LOOT";
@@ -22,7 +18,6 @@ internal static class Injector
     private const string CoreUiReadyPrefix = "2\x1E" + PageId + "\x1E";
     private const string CoreUiMsgPrefix = "3\x1E" + PageId + "\x1E" + MsgType + "\x1E";
     private const string CoreUiTracePrefix = "3\x1E" + PageId + "\x1E" + UiTraceType + "\x1E";
-    private const string TraceFile = "ExploreLoot_trace.txt";
 
     private const string InstallBody =
         "try{" +
@@ -35,7 +30,6 @@ internal static class Injector
         "}catch(e){return 'ERR:'+(e&&e.message?e.message:String(e));}";
 
     private static string _pageJsJson;
-    private static bool _pageJsWarned;
     private static bool _warnInstall;
     private static bool _warnPush;
     private static bool _warnHook;
@@ -48,7 +42,6 @@ internal static class Injector
     private static bool _coreUiCallbackBound;
     private static string _stateSig = "";
     private static string _loggedSig = "";
-    private static string _lastTrace = "";
     private static long _activeWorldId;
     private static long _sleepWorldId;
     private static IntPtr _dispatcherPtr;
@@ -62,6 +55,8 @@ internal static class Injector
     private static Il2CppSystem.Action _mapJumpFinishedHandler;
     private static Il2CppSystem.Action<int> _updateMapConfigIdHandler;
     private static Il2CppSystem.Action _disasterTransitionHandler;
+    private static Il2CppSystem.Action<int> _storyDoneHandler;
+    private static Il2CppSystem.Action _battleResumedHandler;
     private static Il2CppSystem.EventHandler<EventArgs<string>> _webMessageHandler;
     private static Il2CppSystem.Action<string> _coreUiCallbackHandler;
 
@@ -111,12 +106,16 @@ internal static class Injector
             _mapJumpFinishedHandler ??= DelegateSupport.ConvertDelegate<Il2CppSystem.Action>(new Action(OnMapChanged));
             _updateMapConfigIdHandler ??= DelegateSupport.ConvertDelegate<Il2CppSystem.Action<int>>(new Action<int>(_ => OnMapChanged()));
             _disasterTransitionHandler ??= DelegateSupport.ConvertDelegate<Il2CppSystem.Action>(new Action(OnDisasterTransition));
+            _storyDoneHandler ??= DelegateSupport.ConvertDelegate<Il2CppSystem.Action<int>>(new Action<int>(LootStories.OnStoryDone));
+            _battleResumedHandler ??= DelegateSupport.ConvertDelegate<Il2CppSystem.Action>(new Action(LootStories.OnBattleResumed));
 
             ed.RegisterNotify_Global(EventEntityId, EnumNotify_Common.LoadingEnd, _loadingEndHandler);
             ed.RegisterNotify_Global(EventEntityId, EnumNotify_Lifecycle.BattleLoadReady, _battleLoadReadyHandler);
             ed.RegisterNotify_Global(EventEntityId, EnumNotify_MapJump.MapJumpFinished, _mapJumpFinishedHandler);
             ed.RegisterNotify_Global<int>(EventEntityId, EnumNotify_MapJump.UpdateMapConfigId, _updateMapConfigIdHandler);
             ed.RegisterNotify_Global(EventEntityId, EnumNotify_Disaster.DisasterTransitionStart, _disasterTransitionHandler);
+            ed.RegisterNotify_Global<int>(EventEntityId, EnumNotify_Guide.PromptTrigger_StoryCompleted, _storyDoneHandler);
+            ed.RegisterNotify_Global(EventEntityId, EnumNotify_Lifecycle.ResumeBattleLogic, _battleResumedHandler);
             _dispatcherPtr = ed.Pointer;
         }
         catch (Exception e) { WarnOnce(ref _warnHook, "游戏事件注册异常", e); }
@@ -134,6 +133,7 @@ internal static class Injector
             _stateSig = "";
             _loggedSig = "";
             _activeWorldId = 0;
+            LootStories.Clear();
             DetachWebView();
             ClearCallbackBind();
             if (wid != _sleepWorldId)
@@ -150,6 +150,7 @@ internal static class Injector
             _activeWorldId = wid;
             _stateSig = "";
             _loggedSig = "";
+            LootStories.Clear();
             ClearCallbackBind();
         }
         _postDisaster = true;
@@ -160,6 +161,7 @@ internal static class Injector
     private static void OnMapChanged()
     {
         if (!_postDisaster || !ExploreLootPlugin.Enabled.Value) return;
+        LootStories.Clear();
         ScheduleSync(false);
     }
 
@@ -214,7 +216,11 @@ internal static class Injector
 
         var web = GetWebView();
         if (web == null) return;
-        if (_pageJsJson == null && !LoadPageJs()) return;
+        if (_pageJsJson == null)
+        {
+            _pageJsJson = InjectorSupport.LoadPageJs();
+            if (_pageJsJson == null) return;
+        }
         EnsureRootHook(web);
 
         var diag = sig + " | " + LootContextResolver.Describe(ctx);
@@ -224,7 +230,7 @@ internal static class Injector
             ExploreLootPlugin.Log.LogInfo("[ElLoot] 状态 " + diag);
         }
 
-        var stateArg = "{\"on\":" + Bool(on) + ",\"diag\":\"" + JsEscape(diag) + "\"}";
+        var stateArg = "{\"on\":" + Bool(on) + ",\"demolish\":" + Bool(ExploreLootPlugin.DemolishFurniture.Value) + ",\"diag\":\"" + InjectorSupport.JsEscape(diag) + "\"}";
         var script =
             "(function(){" +
             "var st=" + stateArg + ";window.__ElRootState=st;" +
@@ -262,7 +268,7 @@ internal static class Injector
                 new Action<string>(s =>
                 {
                     _rootHookReady = s == "1" || s == "2";
-                    Trace("roothook -> " + (s ?? "null"));
+                    InjectorSupport.Trace("roothook -> " + (s ?? "null"));
                 })));
         }
         catch (Exception e) { WarnOnce(ref _warnInstall, "根页面挂钩异常", e); }
@@ -275,7 +281,7 @@ internal static class Injector
             _stateSig = sig;
             _lastOn = on;
         }
-        Trace("push on=" + Bool(on) + " " + sig + " -> " + (s ?? "null"));
+        InjectorSupport.Trace("push on=" + Bool(on) + " " + sig + " -> " + (s ?? "null"));
     }
 
     private static void AttachWebView()
@@ -345,7 +351,7 @@ internal static class Injector
         char kind = msg[0];
         if (kind == '3' && msg.StartsWith(CoreUiTracePrefix, StringComparison.Ordinal))
         {
-            Trace("page " + msg.Substring(CoreUiTracePrefix.Length));
+            InjectorSupport.Trace("page " + msg.Substring(CoreUiTracePrefix.Length));
             return;
         }
         if (kind == '2' && msg.StartsWith(CoreUiReadyPrefix, StringComparison.Ordinal))
@@ -400,13 +406,15 @@ internal static class Injector
 
     internal static void PushAsk(LootResult r)
     {
-        Push("__elAsk", "{\"ground\":" + r.Ground + ",\"box\":" + r.Box + ",\"demolish\":" + r.Demolish + ",\"trunk\":" + Bool(r.HasTrunk) + "}");
+        Push("__elAsk", "{\"ground\":" + r.Ground + ",\"box\":" + r.Box + ",\"demolish\":" + r.Demolish + ",\"trunk\":" + Bool(r.HasTrunk)
+            + ",\"demolishOn\":" + Bool(ExploreLootPlugin.DemolishFurniture.Value)
+            + ",\"openLock\":" + Bool(ExploreLootPlugin.OpenLocked.Value) + ",\"openPry\":" + Bool(ExploreLootPlugin.OpenPried.Value) + "}");
     }
 
     internal static void PushResult(LootResult r)
     {
         Push("__elResult", "{\"bag\":" + r.Bag + ",\"trunk\":" + r.TrunkCount + ",\"demolished\":" + r.Demolished
-            + ",\"left\":" + r.Left + ",\"kept\":" + r.Kept + ",\"read\":" + r.Read + ",\"ms\":" + r.Ms + "}");
+            + ",\"left\":" + r.Left + ",\"kept\":" + r.Kept + ",\"story\":" + r.Story + ",\"ms\":" + r.Ms + "}");
     }
 
     internal static void PushDiag(string text)
@@ -417,14 +425,14 @@ internal static class Injector
             if (web == null) return;
             web.ExecuteJavaScript(
                 "(function(){var f=document.getElementById('" + PageId + "');var w=f&&f.contentWindow;" +
-                "if(w&&w.__ElInstalled)w.__elDiagText=\"" + JsEscape(text ?? "") + "\";})()", null);
+                "if(w&&w.__ElInstalled)w.__elDiagText=\"" + InjectorSupport.JsEscape(text ?? "") + "\";})()", null);
         }
         catch { }
     }
 
     internal static void PushToast(string text)
     {
-        Push("__elToast", "{\"text\":\"" + JsEscape(text ?? "") + "\"}");
+        Push("__elToast", "{\"text\":\"" + InjectorSupport.JsEscape(text ?? "") + "\"}");
     }
 
     private static string Bool(bool v)
@@ -443,40 +451,9 @@ internal static class Injector
                 "var w=f.contentWindow;if(!w.__ElInstalled)return 0;if(typeof w." + func + "!=='function')return 1;" +
                 "w." + func + "(" + args + ");return 2;}catch(e){return 1}})()";
             web.ExecuteJavaScript(js, DelegateSupport.ConvertDelegate<Il2CppSystem.Action<string>>(
-                new Action<string>(s => { if (s != "2") Trace("push " + func + " -> " + (s ?? "null")); })));
+                new Action<string>(s => { if (s != "2") InjectorSupport.Trace("push " + func + " -> " + (s ?? "null")); })));
         }
         catch (Exception e) { WarnOnce(ref _warnPush, "推送异常: " + func, e); }
-    }
-
-    private static bool LoadPageJs()
-    {
-        try
-        {
-            using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(ResourceName);
-            if (stream == null)
-            {
-                if (!_pageJsWarned)
-                {
-                    _pageJsWarned = true;
-                    ExploreLootPlugin.Log.LogWarning("[ElLoot] 内嵌资源 " + ResourceName + " 缺失；实际资源: " +
-                        string.Join(", ", Assembly.GetExecutingAssembly().GetManifestResourceNames()));
-                }
-                return false;
-            }
-            using var reader = new System.IO.StreamReader(stream, System.Text.Encoding.UTF8);
-            _pageJsJson = "\"" + JsEscape(reader.ReadToEnd()) + "\"";
-            return true;
-        }
-        catch (Exception e)
-        {
-            if (!_pageJsWarned) { _pageJsWarned = true; ExploreLootPlugin.Log.LogWarning("[ElLoot] 读取 page.js 失败: " + e.Message); }
-            return false;
-        }
-    }
-
-    private static string JsEscape(string s)
-    {
-        return s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r");
     }
 
     private static void WarnOnce(ref bool flag, string what, Exception e)
@@ -484,17 +461,6 @@ internal static class Injector
         if (flag) return;
         flag = true;
         ExploreLootPlugin.Log.LogWarning("[ElLoot] " + what + (e != null ? ": " + e.Message : ""));
-    }
-
-    internal static void Trace(string line)
-    {
-        try
-        {
-            if (line == _lastTrace) return;
-            _lastTrace = line;
-            File.AppendAllText(Path.Combine(Paths.BepInExRootPath, TraceFile), "[" + DateTime.Now.ToString("HH:mm:ss") + "] " + line + "\n");
-        }
-        catch { }
     }
 
     internal static IWebView GetWebView()

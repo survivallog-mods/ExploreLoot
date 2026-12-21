@@ -15,8 +15,9 @@
 - 地上散落和所有容器里的物品都会收走，不用开箱、不用走近；上锁的容器不需要开锁器或撬棍，也不消耗
 - 带拆除操作的家具一并拆掉：纸箱、砖堆、灭火器、打印机这类返还材料的，材料直接进背包；病床、课桌椅堆、路障这类「搬走」的障碍物和「拆卸」的门也会清掉，不看搬运能力等级和撬棍
 - 背包装不下一整套材料时，那件家具不拆、原样留着；回家清出空间再进来点一下即可接着收
-- 收进背包的查看类剧情物品（排班表、病历碎片、信件等）自动排入查看动作，主角原地逐件读完，剧情、奖励与配方解锁不用再逐个手点
-- 完成后一条提示「拾取 N 件」，有拆除、有剩余、有排队查看时一并说明；可以重复点击
+- 带剧情的家具和场景道具（文件堆、货车、收银台、笔记本、相框等头顶有放大镜图标的）拾取后自动打开剧情窗口，关掉一段自动开下一段；剧情没读完的家具不会被拆，读完后再点一次即可
+- 开锁、撬开、拆家具、家具剧情这四项默认全开，都能在配置里单独关掉，确认框里的说明会跟着变
+- 完成后一条提示「拾取 N 件」，有拆除、有剩余或剧情时一并说明；可以重复点击
 
 ## 三、安全与还原
 
@@ -37,10 +38,16 @@
 
 配置文件：`BepInEx\config\com.local.survivallog.exploreloot.cfg`。总开关为重启级；也可以在「MOD 管理中心」的「野外一键拾取」页启停。用记事本可改。
 
+「拾取内容」一节的四个开关都默认开启，在「MOD 管理中心」的「野外一键拾取」页也能直接改，不用重启，下次点击生效。
+
 | 节.键 | 默认 | 说明（人话） |
 |---|---|---|
 | General.Enabled | true | 总开关（关闭=不注入不执行；对已在档对局下次启动生效）。 |
 | Debug.Verbose | false | 扫描与执行明细日志（排查问题用，平时保持关闭）。 |
+| 拾取内容.上锁容器直接打开 | true | 开 = 上锁的箱子、柜子不用开锁器直接打开，不消耗开锁器；关 = 这类容器原样留着，自己用开锁器开。 |
+| 拾取内容.需撬开的容器直接打开 | true | 开 = 要用撬棍撬开的箱子、冰柜、货车等不用撬棍直接打开，不消耗撬棍；关 = 这类容器原样留着，自己用撬棍撬。 |
+| 拾取内容.拆除可拆家具 | true | 开 = 带拆除类按钮的家具一并拆、材料直接进背包；关 = 家具全部保留（书本、零食堆这类取空即消失的不受影响）。 |
+| 拾取内容.自动打开家具剧情 | true | 开 = 头顶有放大镜图标的家具和道具拾取后自动弹出剧情；关 = 不弹，没读过剧情的家具照样不拆。 |
 
 ## 六、English
 
@@ -53,14 +60,14 @@
 - Ground items and the contents of every container are collected without walking or opening anything; locked containers need no lockpick or crowbar and consume none
 - Furniture with a demolish action is torn down as well; returned materials go straight into the backpack. Obstacles ("move away") and doors ("uninstall") are cleared regardless of carrying-capacity level or crowbar
 - If a whole set of materials does not fit, that piece of furniture is left intact; free some space and click again to continue
-- Story items with a view action that end up in the backpack (rosters, medical records, letters ...) are queued for viewing automatically, so their stories, rewards and recipe unlocks no longer need clicking one by one
-- A short toast reports "Picked N" plus demolition, leftover and queued-view counts; the button can be used repeatedly
+- Furniture and scene props carrying a story (file piles, trucks, cash registers, notebooks, photo frames ... whatever shows a magnifier icon) opens its story window right after the pickup; closing one opens the next. Furniture whose story is still unread is left standing; click again after reading to demolish it
+- A short toast reports "Picked N" plus demolition, leftover and story counts; the button can be used repeatedly
 
 **Requirements / Install / Uninstall**
 Survival Log (Steam AppID 4164790) + BepInEx 6 IL2CPP. Drop `SurvivalLog.ExploreLoot.dll` into `BepInEx\plugins\` and restart the game. Uninstall = delete the DLL; saves are not affected.
 
 **Configuration**
-Config file: `BepInEx\config\com.local.survivallog.exploreloot.cfg`. Master switch (takes effect on the next launch) and a verbose logging toggle.
+Config file: `BepInEx\config\com.local.survivallog.exploreloot.cfg`. Master switch (takes effect on the next launch) and a verbose logging toggle. Four content switches, all on by default and editable in the Mod Center page or the config file (applied on the next click): open lockpick-locked containers without a lockpick, open crowbar-pried containers without a crowbar, demolish furniture, auto-open furniture stories. The confirmation text follows them.
 
 **Credits**
 By Night (Douyin 166660371). Free for personal use. Do NOT re-upload or redistribute anywhere without permission.

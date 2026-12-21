@@ -612,7 +612,23 @@ Task 1–7 交付的版本经一次独立整体审阅，发现两处会复制材
 
 ---
 
-## 追记（2026-12-20）：自动查看
+## 追记（2026-12-20）：自动查看（2026-12-21 已撤销）
+
+> 撤销原因：作者澄清「物品附带查看事件」指的是场景里头顶有放大镜图标的家具、桌面或地面道具，不是拾取到背包里的物品；原版拾取从不自动使用物品。以下实现属误读，代码、清单、说明已整体移除（spec v1.9）。
 
 作者提出物品附带查看事件、未执行会导致剧情不触发与配方不解锁，指示一起自动执行。新增 `LootStories.cs`（Task 4 之后追加，不在原计划内）：`LootEngine.Run` 在搬运前 `LootStories.Snapshot`、全部搬运与拆除后 `LootStories.Enqueue`；`LootResult` 增加 `Read`，推送 JSON 与 toast 追加「已排队查看 N 件」。做法是排入物品自己的原版查看动作（官方请求 `CrossFloorMainActionsRequest`），不是瞬时结算——原因见 spec §17.1。实机校准点 C12。
+
+---
+
+## 追记（2026-12-21）：家具剧情
+
+作者实测科技公司后反馈：一键拾取后文件堆仍有放大镜查看事件，手动点击获得配方。反汇编定位原版家具剧情触发链：`AE_TriggerUI.Run → TriggerUIOpen(3034) → LogicAdapter.OnTriggerUIOpen → Ac_TriggerUI_Open.SendAction(剧情 id, false, 家具实例 id, 家具配置 id, 零向量, 单位朝向)`；窗口关闭时 `RA_OnClose` 广播 `PromptTrigger_StoryCompleted(9014)`（展示模式不发）。实现：`LootSnapshot.Stories` 收集带剧情家具；`LootStories` 排队并逐段打开，订阅 9014 接续；`TakeDemolish` 跳过剧情未读的家具；`LootResult.Story`。同时把 `Injector.cs` 的追踪 / page.js 加载 / JS 转义拆到 `InjectorSupport.cs`（原文件 516 行超上限）。校准点 C13。
+
+追记（同日，二次反汇编更正）：`RA_OnClose` 并不广播 9014——9014 由确认按钮的 `RA_OnClick` 发（非展示模式），`RA_OnClose`（确认、✕ 两条路都走）只解除暂停并广播 `ResumeBattleLogic(19005)`、执行剧情的 `FurnitureFunc`。只订阅 9014 时，✕ 关掉一段会卡住队列。改为两条通知都接续；`QueueStories` 每次执行先清「当前打开」标记。另：拾取型（1765）带剧情的家具（文件堆、工位零食、咖啡杯、食材堆等）原先会被 `CleanupPickupOnly` 直接收尾，承载家具一没原版就兜底完成剧情、跳过文本——补上与拆除相同的「剧情未读不收尾」。
+
+追记（同日，撤销自动查看）：作者澄清「查看事件」指场景里的家具、桌面或地面道具。复核确认：场景里带放大镜图标的只有 `Furniture` 实体（游戏自己也是从 `agentList` 里按 `Furniture` 类型找承载者，与本 mod 扫描同源）；`DropItem` 没有剧情成员、选中只有「拾取 / 割开」，原版拾取的各入口只调 `TryPickupItem`，不带剧情触发。故背包物品自动查看整体移除：`LootStories` 删 `Snapshot / Enqueue / IsReadStory`，`LootResult.Read`、推送 JSON 的 `read`、toast「已排队查看」、日志 `查看=` 一并去掉；modcenter 清单、README、ReleaseREADME、CHANGELOG、DESIGN、VERIFY、spec §17 同步。一键拾取现在是 4 类：捡地面、收容器、拆家具、家具剧情。
+
+## 追记（2026-12-21）：四个内容开关
+
+作者指示加四个开关并要求名称一看就懂，随后定「默认全开」。绑定在 `ExploreLootPlugin`（节 `拾取内容`，键名直接用中文，四项默认都是 true）：上锁容器直接打开、需撬开的容器直接打开、拆除可拆家具、自动打开家具剧情（前两个原按作者的「跳过」说法命名且默认关，为满足「全开」改成正向命名）。全部在 `LootScanner.CollectFurniture` 扫描时生效：`SkipLockedBox` 按 `IsBagLocked` ∧ `Config_FurnitureFunc.BtnName_Local` 含「解锁」/「撬」判定并计数 `LockedSkipped`（进 `Describe`），拆除与剧情家具按开关决定是否收集。界面随动：`__elAsk` 载荷加 `demolishOn / openLock / openPry`，page.js 用 `askText` 拼确认框正文；`__elState` 载荷加 `demolish`，悬停说明用 `tipText`。清单 `modcenter.json` 加 `groups`「拾取内容」四项（徽标 `now`）并在「提示」里说明可关。README、ReleaseREADME、CHANGELOG、DESIGN、VERIFY 同步。校准点 C14。
 

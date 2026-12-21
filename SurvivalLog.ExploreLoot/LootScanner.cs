@@ -10,9 +10,11 @@ internal sealed class LootSnapshot
     public List<GameCore.HotUpdate.Battle.Logic.Furniture> Boxes;
     public List<GameCore.HotUpdate.Battle.Logic.Furniture> Demolishable;
     public List<GameCore.HotUpdate.Battle.Logic.Furniture> PickupOnly;
+    public List<GameCore.HotUpdate.Battle.Logic.Furniture> Stories;
     public int FurnCount;
     public int ItemCount;
     public int LockedCount;
+    public int LockedSkipped;
 }
 
 internal static class LootScanner
@@ -28,6 +30,7 @@ internal static class LootScanner
             Boxes = new List<GameCore.HotUpdate.Battle.Logic.Furniture>(),
             Demolishable = new List<GameCore.HotUpdate.Battle.Logic.Furniture>(),
             PickupOnly = new List<GameCore.HotUpdate.Battle.Logic.Furniture>(),
+            Stories = new List<GameCore.HotUpdate.Battle.Logic.Furniture>(),
         };
         try { CollectDrops(ctx, snap.Drops); } catch { }
         try { CollectFurniture(ctx, snap); } catch { }
@@ -83,16 +86,45 @@ internal static class LootScanner
                     int n = ItemIds(ctx.Im, ownerId).Count;
                     if (n > 0)
                     {
-                        snap.ItemCount += n;
-                        snap.Boxes.Add(furn);
-                        if (furn.IsBagLocked) snap.LockedCount++;
+                        if (SkipLockedBox(furn, cfg, ctx.Cm)) snap.LockedSkipped++;
+                        else
+                        {
+                            snap.ItemCount += n;
+                            snap.Boxes.Add(furn);
+                            if (furn.IsBagLocked) snap.LockedCount++;
+                        }
                     }
                 }
             }
             catch { }
-            if (HasDemolishOp(cfg, ctx.Cm)) snap.Demolishable.Add(furn);
+            if (ExploreLootPlugin.DemolishFurniture.Value && HasDemolishOp(cfg, ctx.Cm)) snap.Demolishable.Add(furn);
             if (IsPickupOnly(cfg)) snap.PickupOnly.Add(furn);
+            if (cfg.Story > 0 && ExploreLootPlugin.AutoStory.Value) snap.Stories.Add(furn);
         }
+    }
+
+    internal static bool SkipLockedBox(GameCore.HotUpdate.Battle.Logic.Furniture f, GameCore.HotUpdate.Config_Furniture cfg, GameCore.HotUpdate.ConfigManager cm)
+    {
+        bool keepLock = !ExploreLootPlugin.OpenLocked.Value, keepPry = !ExploreLootPlugin.OpenPried.Value;
+        if (!keepLock && !keepPry) return false;
+        try { if (!f.IsBagLocked) return false; } catch { return false; }
+        Il2CppSystem.Collections.Generic.List<int> funcs = cfg?.FurnitureFunc;
+        if (funcs == null || cm == null) return false;
+        for (int k = 0; k < funcs.Count; k++)
+        {
+            int id = 0;
+            try { id = funcs[k]; } catch { }
+            if (id <= 0) continue;
+            try
+            {
+                string name = cm.Get_Config_FurnitureFunc(id)?.BtnName_Local;
+                if (string.IsNullOrEmpty(name)) continue;
+                if (keepPry && name.Contains("撬")) return true;
+                if (keepLock && name.Contains("解锁")) return true;
+            }
+            catch { }
+        }
+        return false;
     }
 
     internal static bool IsExcluded(GameCore.HotUpdate.Battle.Logic.Furniture f, GameCore.HotUpdate.Config_Furniture cfg, GameCore.HotUpdate.ConfigManager cm)
@@ -199,7 +231,7 @@ internal static class LootScanner
         {
             sb.Append(" | furn inScope=").Append(snap.FurnCount).Append(" withItems=").Append(snap.Boxes.Count)
                 .Append(" demolish=").Append(snap.Demolishable.Count).Append(" pickupOnly=").Append(snap.PickupOnly.Count)
-                .Append(" locked=").Append(snap.LockedCount);
+                .Append(" locked=").Append(snap.LockedCount).Append(" lockedSkipped=").Append(snap.LockedSkipped);
         }
         return sb.ToString();
     }

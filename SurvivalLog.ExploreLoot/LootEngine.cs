@@ -21,7 +21,7 @@ internal sealed class LootResult
     public int MatCount;
     public int Left;
     public int Kept;
-    public int Read;
+    public int Story;
     public long Ms;
 }
 
@@ -107,12 +107,11 @@ internal static class LootEngine
         BatchGuard.Enter(ctx.Dim);
         try
         {
-            LootStories.Snapshot(ctx);
             TakeGround(ctx, snap, r);
             TakeBoxes(ctx, snap, r);
             CleanupPickupOnly(ctx, snap);
             TakeDemolish(ctx, snap, r);
-            r.Read = LootStories.Enqueue(ctx);
+            r.Story = LootStories.QueueStories(ctx, snap);
         }
         catch (Exception e)
         {
@@ -124,8 +123,9 @@ internal static class LootEngine
             sw.Stop();
         }
         r.Ms = sw.ElapsedMilliseconds;
+        if (r.Bag + r.TrunkCount + r.Demolished + r.Story + r.Left + r.Kept == 0) return Fail("empty");
         ExploreLootPlugin.Log.LogInfo("[ElLoot] 完成 背包=" + r.Bag + " 载具=" + r.TrunkCount + " 拆除=" + r.Demolished + " 材料=" + r.MatCount
-            + " 留原处=" + r.Left + " 未拆=" + r.Kept + " 查看=" + r.Read + " 耗时=" + r.Ms + "ms");
+            + " 留原处=" + r.Left + " 未拆=" + r.Kept + " 剧情=" + r.Story + " 耗时=" + r.Ms + "ms");
         return r;
     }
 
@@ -135,7 +135,7 @@ internal static class LootEngine
         snap = null;
         if (LootContextResolver.Check(ctx) != LootAvail.Explore) return "unavailable";
         snap = LootScanner.Scan(ctx);
-        if (snap.Drops.Count == 0 && snap.Boxes.Count == 0 && snap.Demolishable.Count == 0)
+        if (snap.Drops.Count == 0 && snap.Boxes.Count == 0 && snap.Demolishable.Count == 0 && snap.Stories.Count == 0)
         {
             var detail = "无可拾取 | " + LootScanner.Describe(ctx, snap);
             ExploreLootPlugin.Log.LogInfo("[ElLoot] " + detail);
@@ -212,11 +212,15 @@ internal static class LootEngine
 
     private static void CleanupPickupOnly(LootContext ctx, LootSnapshot snap)
     {
+        var dict = LootContextResolver.FurnitureDict();
         foreach (var f in snap.PickupOnly)
         {
             try
             {
                 if (LootScanner.ItemIds(ctx.Im, f.InstanceId).Count != 0) continue;
+                GameCore.HotUpdate.Config_Furniture cfg = null;
+                dict?.TryGetValue(f.AgentConfigId, out cfg);
+                if (LootStories.IsLiveStory(ctx, cfg)) continue;
                 if (!GameCore.HotUpdate.Battle.Logic.AE_DisableFurniture.CanDemolish(f)) continue;
                 GameCore.HotUpdate.Battle.Logic.AE_DisableFurniture.DemolishFurniture(f, LootDemolish.Reason, ctx.BagOwner);
             }
@@ -234,6 +238,11 @@ internal static class LootEngine
                 GameCore.HotUpdate.Config_Furniture cfg = null;
                 dict?.TryGetValue(f.AgentConfigId, out cfg);
                 if (cfg != null && cfg.BagId > 0 && LootScanner.ItemIds(ctx.Im, f.InstanceId).Count > 0)
+                {
+                    r.Kept++;
+                    continue;
+                }
+                if (LootStories.IsLiveStory(ctx, cfg))
                 {
                     r.Kept++;
                     continue;
