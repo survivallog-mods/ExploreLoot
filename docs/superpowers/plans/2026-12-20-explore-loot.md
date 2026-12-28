@@ -632,3 +632,15 @@ Task 1–7 交付的版本经一次独立整体审阅，发现两处会复制材
 
 作者指示加四个开关并要求名称一看就懂，随后定「默认全开」。绑定在 `ExploreLootPlugin`（节 `拾取内容`，键名直接用中文，四项默认都是 true）：上锁容器直接打开、需撬开的容器直接打开、拆除可拆家具、自动打开家具剧情（前两个原按作者的「跳过」说法命名且默认关，为满足「全开」改成正向命名）。全部在 `LootScanner.CollectFurniture` 扫描时生效：`SkipLockedBox` 按 `IsBagLocked` ∧ `Config_FurnitureFunc.BtnName_Local` 含「解锁」/「撬」判定并计数 `LockedSkipped`（进 `Describe`），拆除与剧情家具按开关决定是否收集。界面随动：`__elAsk` 载荷加 `demolishOn / openLock / openPry`，page.js 用 `askText` 拼确认框正文；`__elState` 载荷加 `demolish`，悬停说明用 `tipText`。清单 `modcenter.json` 加 `groups`「拾取内容」四项（徽标 `now`）并在「提示」里说明可关。README、ReleaseREADME、CHANGELOG、DESIGN、VERIFY 同步。校准点 C14。
 
+## 追记（2026-12-22）：家具普查、资料库刷新、串门排除
+
+作者反馈城郊装备基地拾取很少。加了家具普查：`LootCensus` 在每次扫描时按 容器 / 空容器 / 非容器 / 排除 / 范围外 / 跳过 分类计数，写进追踪文件的 `census map=…` 行。同时发现公共游戏资料（gamekb）自 12-05 后没有再导出过配置表：磁盘上的资源包是加密的，表只能靠 `ConfigDumpProbe` 在游戏运行时导出。补做了当前版本（27567359 / 1.2.24613）的二进制、类型清单、界面镜像和全表（141 张）。
+
+结论：装备基地不是漏收。图内共 211 件容器物品；存档里 30 个上锁容器的解锁标记全部都在，是之前手动搜过的。导弹运输框堆、核弹头存放箱、导弹车给东西靠任务动作，不属于容器物资，本 mod 不碰（作者待定是否顺手做）。
+
+对比 12-05 与 12-22 两份表时发现串门两图（1201、1202）在配置里也标成探索点，按原规则会被搬空并拆光家具。`LootContextResolver.IsExploreMap` 改为先查原版的 `CatExploreEntryRule.IsVisitMap`（含楼层组 hub），命中即不算探索图。校准点 C15。
+
+## 追记（2026-12-22）：发预览版 v0.1.0
+
+作者指示收尾并发预览版 0.1.0。csproj `<Version>` 与 `ExploreLootPlugin.Version` 改为 0.1.0；CHANGELOG 的 `## v0.1.0` 节按发版说明格式重写（只写玩家可感知的结果，首个版本列全部能力；串门排除属于发布前修掉的问题，不单列）。本文前文的 `Version = "1.0.0"` 是当时的实现记录，保持原样。发预览走 `suite\tools\stage.ps1 -Mod ExploreLoot`。
+

@@ -107,11 +107,24 @@ internal static class LootContextResolver
             if (GameCore.HotUpdate.BaseSingleton<GameCore.HotUpdate.ConfigManager>.IsInstanceCreated)
                 cm = GameCore.HotUpdate.BaseSingleton<GameCore.HotUpdate.ConfigManager>.Instance;
             int hub = cm?.GetFloorGroupHub(mapId) ?? 0;
-            result = cm?.Get_Config_MapPoint(hub > 0 ? hub : mapId)?.PointCategory == ExplorePointCategory;
+            if (IsVisitMap(mapId) || (hub > 0 && IsVisitMap(hub)))
+            {
+                result = false;
+            }
+            else
+            {
+                result = cm?.Get_Config_MapPoint(hub > 0 ? hub : mapId)?.PointCategory == ExplorePointCategory;
+            }
         }
         catch { return false; }
         lock (ExploreMapCache) ExploreMapCache[mapId] = result;
         return result;
+    }
+
+    private static bool IsVisitMap(int mapId)
+    {
+        try { return GameCore.HotUpdate.LineEnding.CatExploreEntryRule.IsVisitMap(mapId); }
+        catch { return false; }
     }
 
     internal static bool InFloorScope(LootContext ctx, int mapId)

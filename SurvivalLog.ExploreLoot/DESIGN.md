@@ -10,6 +10,7 @@
 - **页面是 `CoreUI1`**：灾后 HUD（暴露值、撤退、手机 / 背包）在 `CoreUI1`，不是前作的 `CoreUI0`（那是灾前 HUD）。实机首测注入 CoreUI0 时 C# 判定正确（日志 `状态 Explore:1004:True`）但按钮不可见，改注 CoreUI1 后解决。
 - **只编排官方函数**：地上拾取 `DropItemManager.TryPickupItem(dropId, owner, out n, showPopup:false)`、容器搬运 `ItemManager.TryMoveBagAll(from, to, false)`（装不下的余量退回 `TryQuickMoveItems`）、材料发放 `ItemManager.TryAddItemToBag`、拆除 `AE_DisableFurniture.DemolishFurniture`。不写 `Data_Item` / 存档，删 dll 即还原。
 - **探索图口径**：当前地图的楼层组 hub（`ConfigManager.GetFloorGroupHub`）对应的 `Config_MapPoint.PointCategory == 2` ∧ 灾后 ∧ 不在家。原版 `ExploreSearchStateManager.IsExploreMap` 不用——它还把 `PointCategory == 1` 且 `Type != 1` 的图（灾前商店、邻居家、卧室）算作探索图。幸存者营地等功能点不算探索图。楼层范围 = `ConfigManager.IsSameFloorScope(主角地图, 目标地图)`。
+- **串门不算探索图（v1.11）**：「修东西的人家」(1201)、「种花姐姐家」(1202) 是剧情拜访场景（副标题「串门」，解锁标记 `CatEp_Visit_Open`），配置里却也标成探索点，而且屋里几乎所有家具的包都是锁着的。按探索图处理会把人家搬空、家具拆光。沿用原版自己的判定 `CatExploreEntryRule.IsVisitMap(地图 id)`（游戏写死这两个 id），命中时按钮不出现；地图本身和它的楼层组 hub 都查。
 - **上锁容器**：`IsBagLocked` 只是标志位（`ItemManager.IsLockedBagOwner` 只读它），搬运期间临时清掉；搬动过的容器置 `HasSearched = true` 并保持解锁，一件没动的恢复原锁。开锁器、撬棍的消耗都发生在动作里，直接搬数据不经过动作。
 - **拆除类口径**（三条都要记住）：
   1. 候选 = `Config_Furniture.RemoveFunc` 非空，或 `FurnitureFunc` 中某功能的 `ActionIds` 含 `Config_Action.EffectConfigID == 199` 的动作（覆盖「回收」「拆除」「拆卸」「搬走」「拆除回收」；12-05 快照探索图共 164 处，其中「回收」99 处且多数不是容器家具）。不写死功能 id。
@@ -70,7 +71,8 @@ C# → 页面：`ExecuteJavaScript` 进 `#CoreUI1` 的 `contentWindow` 调页面
 - 页面重载：进入探索时游戏给 CoreUI1 换 URL（整页重来）。收到就绪消息 `2␟CoreUI1␟…` 即强制重装并重推状态。**消息前缀必须用拼接**（`"2\x1E" + PageId + "\x1E"`），不能合并成单个字面量——C# 的 `\x` 贪吃十六进制，`"2\x1ECoreUI1\x1E"` 会编译出 U+01EC，永远匹配不上。
 - Root 挂钩（`EnsureRootHook`，每个 Root 文档装一次）：包装 `window.notifyPageReady`，页面可见之前调用 `__ElRootInstall()` 重装并套用 `window.__ElRootState`；另挂 `#CoreUI1` 的 `load` 事件和 `#iframe-container` 的 MutationObserver 兜底。
 - 挂载时机：`page.js` 等 `#app.__vue_app__` 出现后再挂；挂载点未出现时用 MutationObserver 等它插入的同一刻。页面加载中直接找 `.vertical-tools` 会挂进 Vue 的原始模板节点，随后被丢弃。监听器必须挂在 `document` 上（装入时 `<html>` 可能还不存在，挂 `documentElement` 会直接失败且无人重试）；`__elState` 每次套用状态时也调用 `ensureMount()`。
-- 注入脚本返回 `r|已挂载|readyState|iframe display|iframe visibility`，异常返回 `ERR:信息`；Root 挂钩通过 `3␟CoreUI1␟EL_LOOT_UI␟{…}` 报回。结果追加到 `BepInEx\ExploreLoot_trace.txt（游戏日志退出时会丢尾部，排查按钮问题以这个文件为准）。
+- 注入脚本返回 `r|已挂载|readyState|iframe display|iframe visibility`，异常返回 `ERR:信息`；Root 挂钩通过 `3␟CoreUI1␟EL_LOOT_UI␟{…}` 报回。结果追加到 `BepInEx\ExploreLoot_trace.txt`（游戏日志退出时会丢尾部，排查按钮问题以这个文件为准）。
+- 家具普查：每次扫描把地图里的家具按类写进追踪文件，`census map=<地图> <类别>: <名称>×<数量>(<物品数>) …`，类别有 容器 / 空容器 / 非容器 / 排除（楼梯、载具入口等，括号内是其自身包里的件数）/ 范围外 / 跳过，最后一行是地上物品与容器计数。用于排查「拾取到的物品很少」是地图本来就没东西还是漏收。
 - 按钮是 CoreUI1 原生同款图标方块按钮（`ui-btn icon-sq interactive-btn has-entry-tip`，内联 Material Icons `move_to_inbox`，带 `aria-label` 与 `data-interactive`），插在 `.vertical-tools` 最上方（该列自底锚定，不影响手机 / 背包位置），悬停说明用原生 `.entry-tip`。找不到 `.vertical-tools` 时退到 `.bottom-left`（CoreUI1 没有这个类）。元素 id 与样式类前缀 `ell`（避开 `el-` 这类常见全局样式名）。
 - 文案：`unavailable` → 「当前不在探索地图，未执行」；`empty` → 「没有可拾取的物品」。确认框正文「将拾取本区域所有已加载楼层中地上和容器里的物品」+ 括号（默认「含上锁容器，不消耗开锁器和撬棍」；关了上锁直接打开「上锁的容器不动，需撬开的不用撬棍直接打开」；关了撬开直接打开「需撬开的容器不动，上锁的不用开锁器直接打开」；两个都关「上锁和需撬开的容器不动」）+（拆除开关为真时）「，并拆除所有带拆除操作的家具（含障碍物和门），材料直接进背包」+「。」。结果 toast 主句「拾取 N 件」，依次追加「，其中载具 M 件」「，拆除 K 件家具」「，J 件留在原处」「，X 件家具未拆」「，已打开 N 段剧情」；N、拆除数与剧情数都为 0 时「背包已满，物品留在原地」。
 - 每次执行后打一行 `[ElLoot] 完成 背包=… 载具=… 拆除=… 材料=… 留原处=… 未拆=… 剧情=… 耗时=…ms`；状态变化时打一行 `[ElLoot] 状态 <判定>:<地图>:<有载具> | map=… ws=… home=… explore=…`。
@@ -84,7 +86,7 @@ C# → 页面：`ExecuteJavaScript` 进 `#CoreUI1` 的 `contentWindow` 调页面
 - `AE_DisableFurniture`：`CanDemolish`、`DemolishFurniture`
 - `AgentManager`：`agentList`、`GetLeadingRole`、`GetAgent(long)`、`GetHomeMapId`、`IsHomeMap`；`AgentTools.GetAgentComponent<UserComponent>`；`UserComponent.MapConfigId`
 - 家具剧情：`Furniture.GetStoryId`、`GetValidStoryId`、`IsStoryViewableInCurrentMode`（私有静态）、`BattleLogicWorld._PromptTriggerManager`、`PromptTriggerManager.IsStoryActive` / `IsStoryCompleted`、`Ac_TriggerUI_Open.SendAction`（6 参）
-- `ConfigManager`：`IsSameFloorScope`、`GetFloorGroupHub`、`Get_Config_MapPoint`、`Config_MapPoint.PointCategory`、`Get_Config_Furniture`、`Get_Config_FurnitureFunc`、`Get_Config_Action`、`_Config_Furniture_Dict`
+- `ConfigManager`：`IsSameFloorScope`、`GetFloorGroupHub`、`Get_Config_MapPoint`、`Config_MapPoint.PointCategory`、`Get_Config_Furniture`、`Get_Config_FurnitureFunc`、`Get_Config_Action`、`_Config_Furniture_Dict`；`CatExploreEntryRule.IsVisitMap`
 - `Config_Furniture`：`BagId`、`FurnitureFunc`、`RemoveFunc`、`RemoveGet`；`Config_FurnitureFunc`：`FuncType`、`ActionIds`、`BtnName_Local`；`Config_Action.EffectConfigID`；`Config_Item.Life`
 - `BattleLogicWorld`：`_AgentManager`、`_ItemManager`、`_DropItemManager`、`_GameTimeManager`；`GameTimeManager.WorldStateType`、`GetTotalSeconds`；`BattleShowWorld._mapConfigId`；Redux `State_Data_Player.{PlayerId, MapConfigId}`
 - `Furniture`：`InstanceId`、`AgentConfigId`、`MapConfigId`、`IsBagLocked`、`HasSearched`；`ItemData.InstanceId`、`ItemData.ItemCount`
@@ -99,7 +101,7 @@ C# → 页面：`ExecuteJavaScript` 进 `#CoreUI1` 的 `contentWindow` 调页面
 - 游戏内是否已解决以作者复测和 `BepInEx\ExploreLoot_trace.txt` 为准。
 - 家具剧情（v1.7）未实机验证：依据是反汇编读出的原版调用与窗口两种关法的通知（点确认发完成通知、点 ✕ 只发恢复战斗），最坏情况是窗口不出现或只开第一段（追踪文件 `story open id=…` / `story closed id=…` 行）。
 - 尚未实机验证：`VERIFY.md` 全部待作者执行；spec §13 的 C1–C11 校准点未落实前不得当作事实引用。
-- 表数据基线是 12-05 快照（四种拆除类操作的分布、拾取型家具 55 处等），本机版本以实机 `Debug.Verbose` 的扫描行为准。
+- 表数据有两份快照：12-05（1.1.22650）与 12-22（1.2.24613，gamekb `2026-12-22_27567359`）。拆除类分布、拾取型家具处数等统计仍是 12-05 口径；串门两图与城郊装备基地的事实取自 12-22。两份之间新增 16 张表、约 9,500 行、3 个探索点，另有约 300 处摆放的物品清单和 148 件家具的储物格改动，旧统计数字可能已偏。
 - 留在原处的物品下次是否还在，取决于原版对场景的存档行为，本 mod 不记进度。
 - 材料发放的 `startTime` / `timeLeft` 取自 `GameTimeManager.GetTotalSeconds()` 与 `Config_Item.Life`；材料不会腐坏，取值不影响结果。
 - 若实机发现脚边出现材料或包内残留材料：核对 `LootDemolish.Restore`（按实例恢复）并上报。

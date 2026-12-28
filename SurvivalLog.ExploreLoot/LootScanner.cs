@@ -32,8 +32,10 @@ internal static class LootScanner
             PickupOnly = new List<GameCore.HotUpdate.Battle.Logic.Furniture>(),
             Stories = new List<GameCore.HotUpdate.Battle.Logic.Furniture>(),
         };
+        LootCensus.Begin(ctx.MapId);
         try { CollectDrops(ctx, snap.Drops); } catch { }
         try { CollectFurniture(ctx, snap); } catch { }
+        LootCensus.Flush(Describe(ctx, snap));
         return snap;
     }
 
@@ -72,11 +74,23 @@ internal static class LootScanner
             long ownerId = 0;
             int cfgId = 0, furnMap = 0;
             try { ownerId = furn.InstanceId; cfgId = furn.AgentConfigId; furnMap = furn.MapConfigId; } catch { continue; }
-            if (ownerId == 0 || !LootContextResolver.InFloorScope(ctx, furnMap)) continue;
+            if (ownerId == 0) continue;
+            if (!LootContextResolver.InFloorScope(ctx, furnMap))
+            {
+                LootCensus.Note("范围外", "map" + furnMap, 0);
+                continue;
+            }
 
             GameCore.HotUpdate.Config_Furniture cfg = null;
             try { dict?.TryGetValue(cfgId, out cfg); } catch { }
-            if (cfg == null || IsExcluded(furn, cfg, ctx.Cm)) continue;
+            if (cfg == null) continue;
+            if (IsExcluded(furn, cfg, ctx.Cm))
+            {
+                int bag = 0;
+                try { if (cfg.BagId > 0) bag = ItemIds(ctx.Im, ownerId).Count; } catch { }
+                LootCensus.Note("排除", cfg.Name_Local, bag);
+                continue;
+            }
 
             snap.FurnCount++;
             try
@@ -86,17 +100,24 @@ internal static class LootScanner
                     int n = ItemIds(ctx.Im, ownerId).Count;
                     if (n > 0)
                     {
-                        if (SkipLockedBox(furn, cfg, ctx.Cm)) snap.LockedSkipped++;
+                        if (SkipLockedBox(furn, cfg, ctx.Cm))
+                        {
+                            snap.LockedSkipped++;
+                            LootCensus.Note("跳过", cfg.Name_Local, n);
+                        }
                         else
                         {
                             snap.ItemCount += n;
                             snap.Boxes.Add(furn);
                             if (furn.IsBagLocked) snap.LockedCount++;
+                            LootCensus.Note("容器", cfg.Name_Local, n);
                         }
                     }
+                    else LootCensus.Note("空容器", cfg.Name_Local, 0);
                 }
             }
             catch { }
+            if (cfg.BagId <= 0) LootCensus.Note("非容器", cfg.Name_Local, 0);
             if (ExploreLootPlugin.DemolishFurniture.Value && HasDemolishOp(cfg, ctx.Cm)) snap.Demolishable.Add(furn);
             if (IsPickupOnly(cfg)) snap.PickupOnly.Add(furn);
             if (cfg.Story > 0 && ExploreLootPlugin.AutoStory.Value) snap.Stories.Add(furn);
