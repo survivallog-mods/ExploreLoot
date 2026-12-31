@@ -1,0 +1,37 @@
+{
+  "contractSpec": 1,
+  "verifiedGamekb": "",
+  "events": [
+    { "kind": "notify", "name": "EnumNotify_Common.LoadingEnd", "value": 1, "why": "场景加载结束时判定是否进入灾后档并同步按钮态" },
+    { "kind": "notify", "name": "EnumNotify_Lifecycle.BattleLoadReady", "value": 19013, "why": "战斗世界就绪时绑定 WebView 与同步探索态" },
+    { "kind": "notify", "name": "EnumNotify_Lifecycle.ResumeBattleLogic", "value": 19005, "why": "剧情弹窗关闭恢复逻辑时串联打开下一段家具剧情" },
+    { "kind": "notify", "name": "EnumNotify_MapJump.MapJumpFinished", "value": 13007, "why": "跨图跳转完成后刷新按钮显隐" },
+    { "kind": "notify", "name": "EnumNotify_MapJump.UpdateMapConfigId", "value": 13012, "why": "地图配置 ID 变化时刷新探索地图判定" },
+    { "kind": "notify", "name": "EnumNotify_Disaster.DisasterTransitionStart", "value": 11016, "why": "世界状态切换时重新评估灾后激活与休眠" },
+    { "kind": "notify", "name": "EnumNotify_Guide.PromptTrigger_StoryCompleted", "value": 9014, "why": "当前家具剧情完成后驱动队列打开下一段剧情" },
+    { "kind": "redux", "name": "Ac_TriggerUI_Open", "why": "逐段弹出探索地图内未读家具剧情窗口" },
+    { "kind": "postMessage", "name": "EL_LOOT", "pageId": "CoreUI1", "why": "按钮触发扫描确认与执行一键拾取/拆家具" }
+  ],
+  "tables": [
+    { "table": "Config_Action", "accessor": "Get_Config_Action", "cols": ["EffectConfigID"], "invariant": "EffectConfigID==199 判定家具含拆除动作" },
+    { "table": "Config_Furniture", "cols": ["ID","Name_Local","BagId","FurnitureFunc","RemoveFunc","RemoveGet","Story"], "invariant": "识别容器、可拆家具与拆料清单、拾取型家具(1765)及家具剧情" },
+    { "table": "Config_FurnitureFunc", "accessor": "Get_Config_FurnitureFunc", "cols": ["FuncType","ActionIds","BtnName_Local"], "invariant": "FuncType 7/8/9 排除跳图与载具；BtnName_Local 区分撬/解锁" },
+    { "table": "Config_Item", "accessor": "Get_Config_Item", "cols": ["Life"], "invariant": "拆除家具发放材料时读取物品保质期 Life" },
+    { "table": "Config_MapPoint", "accessor": "Get_Config_MapPoint", "cols": ["PointCategory"], "invariant": "PointCategory==2 判定野外探索地图" }
+  ],
+  "enums": [
+    { "type": "GameCore.HotUpdate.WorldStateType", "used": [2], "why": "仅在灾后世界(PostDisaster=2)激活" },
+    { "type": "GameCore.HotUpdate.FurnitureFuncType", "used": [7,8,9], "watchNew": true, "why": "排除跳图(7)与载具买卖/后备箱(8/9)家具" }
+  ],
+  "webui": {
+    "pages": [
+      { "dir": "CoreUI1", "mode": "inject", "anchors": ["#app",".vertical-tools",".ui-btn","icon-sq","interactive-btn",".entry-tip"], "risk": "按钮插入 .vertical-tools 首位并复用官方图标按钮与悬浮提示样式" },
+      { "dir": "Root", "mode": "inject", "anchors": ["iframe-container","notifyPageReady","vuplex"], "risk": "在 Root 挂钩 notifyPageReady 与 iframe-container 捕获 CoreUI1 重建" }
+    ]
+  },
+  "chains": [
+    "EventDispatcher(LoadingEnd/BattleLoadReady/MapJumpFinished/UpdateMapConfigId/DisasterTransitionStart) -> Injector.FlushSync -> CoreUI1 注入与按钮显隐",
+    "CoreUI1 postMessage(EL_LOOT) -> WebUIVm.RegisterCallback / IWebView.MessageEmitted -> LootEngine.Scan/Run -> DropItemManager/ItemManager/AE_DisableFurniture",
+    "LootStories.QueueStories -> Ac_TriggerUI_Open -> PromptTrigger_StoryCompleted / ResumeBattleLogic 串联翻页"
+  ]
+}
