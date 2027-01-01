@@ -15,7 +15,7 @@ public sealed class ExploreLootPlugin : BasePlugin
 {
     public const string Guid = "com.local.survivallog.exploreloot";
     public const string Name = "ExploreLoot";
-    public const string Version = "1.0.1";
+    public const string Version = "1.0.2";
 
     internal static new ManualLogSource Log;
     internal static ConfigEntry<bool> Enabled;

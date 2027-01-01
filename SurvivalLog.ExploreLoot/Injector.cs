@@ -40,6 +40,10 @@ internal static class Injector
     private static bool _syncPending;
     private static bool _forceInstall;
     private static bool _coreUiCallbackBound;
+    private static int _syncGen;
+    private static int _pendingGen;
+    private static string _pendingSig = "";
+    private static bool _pendingOn;
     private static string _stateSig = "";
     private static string _loggedSig = "";
     private static long _activeWorldId;
@@ -62,6 +66,7 @@ internal static class Injector
     private static Il2CppSystem.Action _eventUiClosedHandler;
     private static Il2CppSystem.EventHandler<EventArgs<string>> _webMessageHandler;
     private static Il2CppSystem.Action<string> _coreUiCallbackHandler;
+    private static Il2CppSystem.Action<string> _noopTraceHandler;
 
     internal static void Install()
     {
@@ -85,6 +90,8 @@ internal static class Injector
             {
                 _postDisaster = false;
                 _lastOn = false;
+                _syncGen++;
+                _pendingGen = 0;
                 _stateSig = "";
                 _loggedSig = "";
                 _activeWorldId = 0;
@@ -139,6 +146,8 @@ internal static class Injector
         {
             _postDisaster = false;
             _lastOn = false;
+            _syncGen++;
+            _pendingGen = 0;
             _stateSig = "";
             _loggedSig = "";
             _activeWorldId = 0;
@@ -157,6 +166,8 @@ internal static class Injector
         if (newWorld)
         {
             _activeWorldId = wid;
+            _syncGen++;
+            _pendingGen = 0;
             _stateSig = "";
             _loggedSig = "";
             LootStories.Clear();
@@ -200,7 +211,7 @@ internal static class Injector
         if (!_postDisaster || !ExploreLootPlugin.Enabled.Value) return;
 
         AttachWebView();
-        BindCoreUiCallback();
+        if (!BindCoreUiCallback()) return;
 
         LootContext ctx = null;
         LootAvail avail;
@@ -239,17 +250,22 @@ internal static class Injector
             ExploreLootPlugin.Log.LogInfo("[ElLoot] 状态 " + diag);
         }
 
+        int gen = ++_syncGen;
+        _pendingGen = gen;
+        _pendingSig = sig;
+        _pendingOn = on;
         var stateArg = "{\"on\":" + Bool(on) + ",\"demolish\":" + Bool(ExploreLootPlugin.DemolishFurniture.Value) + ",\"diag\":\"" + InjectorSupport.JsEscape(diag) + "\"}";
         var script =
             "(function(){" +
             "var st=" + stateArg + ";window.__ElRootState=st;" +
-            "if(typeof window.__ElRootInstall==='function')return window.__ElRootInstall();" +
+            "var r=(typeof window.__ElRootInstall==='function')?window.__ElRootInstall():(function(){" +
             InstallBody.Replace("__EL_PAGEJS__", _pageJsJson).Replace("__EL_STATE__", "st") +
+            "})();" +
+            "try{if(window.vuplex&&window.vuplex.postMessage)window.vuplex.postMessage('3\\x1E" + PageId + "\\x1E" + UiTraceType + "\\x1E'+JSON.stringify({ev:'push',gen:" + gen + ",r:r}));}catch(e){}" +
             "})()";
         try
         {
-            web.ExecuteJavaScript(script, DelegateSupport.ConvertDelegate<Il2CppSystem.Action<string>>(
-                new Action<string>(s => OnStateAck(s, sig, on))));
+            web.ExecuteJavaScript(script, null);
         }
         catch (Exception e) { WarnOnce(ref _warnInstall, "注入异常", e); }
     }
@@ -258,39 +274,50 @@ internal static class Injector
     {
         if (_rootHookReady) return;
         var js =
-            "(function(){try{" +
-            "if(window.__ElRootHook)return '2';" +
+            "(function(){var post=function(o){try{if(window.vuplex&&window.vuplex.postMessage)window.vuplex.postMessage('3\\x1E" + PageId + "\\x1E" + UiTraceType + "\\x1E'+JSON.stringify(o));}catch(e){}};" +
+            "try{" +
+            "if(window.__ElRootHook){post({ev:'roothook',r:'2'});return;}" +
             "window.__ElRootHook=true;window.__ElRootState=null;window.__ElRootPageJs=" + _pageJsJson + ";" +
             "window.__ElRootInstall=function(){" + InstallBody.Replace("__EL_PAGEJS__", "window.__ElRootPageJs").Replace("__EL_STATE__", "window.__ElRootState") + "};" +
-            "var report=function(ev){try{if(window.vuplex&&window.vuplex.postMessage)window.vuplex.postMessage('3\\x1E" + PageId + "\\x1E" + UiTraceType + "\\x1E'+JSON.stringify({ev:ev,r:window.__ElRootInstall()}));}catch(e){}};" +
+            "var report=function(ev){post({ev:ev,r:window.__ElRootInstall()});};" +
             "var orig=window.notifyPageReady;" +
             "window.notifyPageReady=function(id){var ret=orig?orig.apply(this,arguments):undefined;if(id==='" + PageId + "')report('ready');return ret;};" +
             "var hookFrame=function(n){if(n&&n.id==='" + PageId + "')n.addEventListener('load',function(){report('load');});};" +
             "hookFrame(document.getElementById('" + PageId + "'));" +
             "var c=document.getElementById('iframe-container')||document.body;" +
             "if(window.MutationObserver&&c)new MutationObserver(function(ms){for(var i=0;i<ms.length;i++)for(var j=0;j<ms[i].addedNodes.length;j++)hookFrame(ms[i].addedNodes[j]);}).observe(c,{childList:true});" +
-            "return '1';" +
-            "}catch(e){return 'ERR:'+(e&&e.message?e.message:String(e));}})()";
+            "post({ev:'roothook',r:'1'});" +
+            "}catch(e){post({ev:'roothook',r:'ERR:'+(e&&e.message?e.message:String(e))});}})()";
         try
         {
-            web.ExecuteJavaScript(js, DelegateSupport.ConvertDelegate<Il2CppSystem.Action<string>>(
-                new Action<string>(s =>
-                {
-                    _rootHookReady = s == "1" || s == "2";
-                    InjectorSupport.Trace("roothook -> " + (s ?? "null"));
-                })));
+            web.ExecuteJavaScript(js, null);
         }
         catch (Exception e) { WarnOnce(ref _warnInstall, "根页面挂钩异常", e); }
     }
 
-    private static void OnStateAck(string s, string sig, bool on)
+    private static void HandleTracePayload(string payload)
     {
-        if (s != null && (s[0] == '1' || s[0] == '2'))
+        if (string.IsNullOrEmpty(payload)) return;
+        if (payload.IndexOf("\"ev\":\"roothook\"", StringComparison.Ordinal) >= 0)
         {
-            _stateSig = sig;
-            _lastOn = on;
+            var r = ExtractStr(payload, "r");
+            if (r == "1" || r == "2") _rootHookReady = true;
+            InjectorSupport.Trace("roothook -> " + (r ?? "null"));
+            return;
         }
-        InjectorSupport.Trace("push on=" + Bool(on) + " " + sig + " -> " + (s ?? "null"));
+        if (payload.IndexOf("\"ev\":\"push\"", StringComparison.Ordinal) >= 0)
+        {
+            var r = ExtractStr(payload, "r");
+            int gen = ExtractInt(payload, "gen");
+            if (gen == _pendingGen && _pendingGen > 0 && !string.IsNullOrEmpty(r) && (r[0] == '1' || r[0] == '2'))
+            {
+                _stateSig = _pendingSig;
+                _lastOn = _pendingOn;
+            }
+            InjectorSupport.Trace("push on=" + Bool(_pendingOn) + " " + _pendingSig + " -> " + (r ?? "null"));
+            return;
+        }
+        InjectorSupport.Trace("page " + payload);
     }
 
     private static void AttachWebView()
@@ -313,6 +340,8 @@ internal static class Injector
     private static void DetachWebView()
     {
         _rootHookReady = false;
+        _syncGen++;
+        _pendingGen = 0;
         if (_webView == null || _webMessageHandler == null)
         {
             _webView = null;
@@ -324,25 +353,35 @@ internal static class Injector
         _webViewPtr = IntPtr.Zero;
     }
 
-    private static void BindCoreUiCallback()
+    private static bool BindCoreUiCallback()
     {
+        bool pagePresent = false;
         try
         {
-            if (!BaseSingleton<ReduxUISystem>.IsInstanceCreated) return;
+            if (!BaseSingleton<ReduxUISystem>.IsInstanceCreated) return false;
             var map = BaseSingleton<ReduxUISystem>.Instance?.GetWebUILayer()?.PageMap;
-            if (map == null || !map.TryGetValue(PageId, out var vm) || vm == null) return;
-            if (vm.Pointer == _boundVmPtr && _coreUiCallbackBound) return;
+            if (map == null || !map.TryGetValue(PageId, out var vm) || vm == null) return false;
+            pagePresent = true;
+            if (vm.Pointer == _boundVmPtr && _coreUiCallbackBound
+                && vm.callbackMap != null && vm.callbackMap.ContainsKey(MsgType)
+                && vm.callbackMap.ContainsKey(UiTraceType))
+                return true;
 
             _coreUiCallbackHandler ??= DelegateSupport.ConvertDelegate<Il2CppSystem.Action<string>>(
                 new Action<string>(OnLootMessage));
+            _noopTraceHandler ??= DelegateSupport.ConvertDelegate<Il2CppSystem.Action<string>>(
+                new Action<string>(_ => { }));
             vm.RegisterCallback(MsgType, _coreUiCallbackHandler);
+            vm.RegisterCallback(UiTraceType, _noopTraceHandler);
             _boundVmPtr = vm.Pointer;
             _coreUiCallbackBound = true;
+            return true;
         }
         catch (Exception e)
         {
             _coreUiCallbackBound = false;
             WarnOnce(ref _warnHook, PageId + " 回调绑定异常（已切消息兜底）", e);
+            return pagePresent;
         }
     }
 
@@ -360,11 +399,13 @@ internal static class Injector
         char kind = msg[0];
         if (kind == '3' && msg.StartsWith(CoreUiTracePrefix, StringComparison.Ordinal))
         {
-            InjectorSupport.Trace("page " + msg.Substring(CoreUiTracePrefix.Length));
+            HandleTracePayload(msg.Substring(CoreUiTracePrefix.Length));
             return;
         }
         if (kind == '2' && msg.StartsWith(CoreUiReadyPrefix, StringComparison.Ordinal))
         {
+            _syncGen++;
+            _pendingGen = 0;
             ClearCallbackBind();
             ScheduleSync(true);
             return;
@@ -372,6 +413,8 @@ internal static class Injector
         if (kind == '1')
         {
             _rootHookReady = false;
+            _syncGen++;
+            _pendingGen = 0;
             ClearCallbackBind();
             ScheduleSync(true);
             return;
@@ -459,13 +502,47 @@ internal static class Injector
             var web = GetWebView();
             if (web == null) return;
             var js =
-                "(function(){try{var f=document.getElementById('" + PageId + "');if(!f||!f.contentWindow)return 0;" +
-                "var w=f.contentWindow;if(!w.__ElInstalled)return 0;if(typeof w." + func + "!=='function')return 1;" +
-                "w." + func + "(" + args + ");return 2;}catch(e){return 1}})()";
-            web.ExecuteJavaScript(js, DelegateSupport.ConvertDelegate<Il2CppSystem.Action<string>>(
-                new Action<string>(s => { if (s != "2") InjectorSupport.Trace("push " + func + " -> " + (s ?? "null")); })));
+                "(function(){try{var f=document.getElementById('" + PageId + "');if(!f||!f.contentWindow)return;" +
+                "var w=f.contentWindow;if(!w.__ElInstalled)return;if(typeof w." + func + "!=='function'){" +
+                "if(window.vuplex&&window.vuplex.postMessage)window.vuplex.postMessage('3\\x1E" + PageId + "\\x1E" + UiTraceType + "\\x1E{\"ev\":\"push_err\",\"fn\":\"" + func + "\",\"r\":\"1\"}');return;}" +
+                "w." + func + "(" + args + ");}catch(e){try{if(window.vuplex&&window.vuplex.postMessage)window.vuplex.postMessage('3\\x1E" + PageId + "\\x1E" + UiTraceType + "\\x1E'+JSON.stringify({ev:'push_err',fn:'" + func + "',r:e&&e.message?e.message:String(e)}));}catch(_){}}})()";
+            web.ExecuteJavaScript(js, null);
         }
         catch (Exception e) { WarnOnce(ref _warnPush, "推送异常: " + func, e); }
+    }
+
+    private static string ExtractStr(string json, string field)
+    {
+        var tag = "\"" + field + "\"";
+        int p = json.IndexOf(tag, StringComparison.Ordinal);
+        if (p < 0) return null;
+        int c = json.IndexOf(':', p + tag.Length);
+        if (c < 0) return null;
+        int q1 = json.IndexOf('"', c + 1);
+        if (q1 < 0) return null;
+        int q2 = q1 + 1;
+        while (q2 < json.Length)
+        {
+            if (json[q2] == '\\') { q2 += 2; continue; }
+            if (json[q2] == '"') break;
+            q2++;
+        }
+        return q2 < json.Length ? json.Substring(q1 + 1, q2 - q1 - 1) : null;
+    }
+
+    private static int ExtractInt(string json, string field)
+    {
+        var tag = "\"" + field + "\"";
+        int p = json.IndexOf(tag, StringComparison.Ordinal);
+        if (p < 0) return 0;
+        int c = json.IndexOf(':', p + tag.Length);
+        if (c < 0) return 0;
+        int s = c + 1;
+        while (s < json.Length && (char.IsWhiteSpace(json[s]) || json[s] == '"')) s++;
+        int v = 0;
+        bool any = false;
+        while (s < json.Length && char.IsDigit(json[s])) { v = v * 10 + (json[s] - '0'); s++; any = true; }
+        return any ? v : 0;
     }
 
     private static void WarnOnce(ref bool flag, string what, Exception e)
