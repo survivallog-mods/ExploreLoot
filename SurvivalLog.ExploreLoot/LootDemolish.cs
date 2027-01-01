@@ -97,6 +97,14 @@ internal static class LootDemolish
         return issued;
     }
 
+    internal static bool RestoreSingle(LootContext ctx, long target, int cfgId)
+    {
+        if (ctx?.Im == null || target == 0 || cfgId <= 0) return false;
+        int startTime = 0;
+        try { startTime = ctx.World._GameTimeManager.GetTotalSeconds(); } catch { }
+        return Add(ctx, target, cfgId, 1, startTime);
+    }
+
     private static bool Add(LootContext ctx, long target, int cfgId, int count, int startTime)
     {
         try

@@ -8,16 +8,22 @@
     { "kind": "notify", "name": "EnumNotify_MapJump.MapJumpFinished", "value": 13007, "why": "跨图跳转完成后刷新按钮显隐" },
     { "kind": "notify", "name": "EnumNotify_MapJump.UpdateMapConfigId", "value": 13012, "why": "地图配置 ID 变化时刷新探索地图判定" },
     { "kind": "notify", "name": "EnumNotify_Disaster.DisasterTransitionStart", "value": 11016, "why": "世界状态切换时重新评估灾后激活与休眠" },
-    { "kind": "notify", "name": "EnumNotify_Guide.PromptTrigger_StoryCompleted", "value": 9014, "why": "当前家具剧情完成后驱动队列打开下一段剧情" },
+    { "kind": "notify", "name": "EnumNotify_Guide.PromptTrigger_StoryCompleted", "value": 9014, "why": "当前家具剧情完成后驱动队列等待关联事件结束再打开下一段剧情" },
+    { "kind": "notify", "name": "EnumNotify_DynamicEvent.DynamicEvent_ChoiceSelected", "value": 26001, "why": "探索选择型事件选中选项后为 ShowExploreChildAfterPanelClosed 留出子事件弹出缓冲帧" },
+    { "kind": "notify", "name": "EnumNotify_DynamicEvent.DynamicEvent_EndResult", "value": 26002, "why": "探索事件结果确认完成后唤醒剧情队列检查是否可继续" },
+    { "kind": "notify", "name": "EnumNotify_DynamicEvent.DynamicEvent_ChoiceUIClosed", "value": 26017, "why": "事件弹窗关闭后唤醒剧情队列继续下一段家具剧情" },
     { "kind": "redux", "name": "Ac_TriggerUI_Open", "why": "逐段弹出探索地图内未读家具剧情窗口" },
     { "kind": "postMessage", "name": "EL_LOOT", "pageId": "CoreUI1", "why": "按钮触发扫描确认与执行一键拾取/拆家具" }
   ],
   "tables": [
     { "table": "Config_Action", "accessor": "Get_Config_Action", "cols": ["EffectConfigID"], "invariant": "EffectConfigID==199 判定家具含拆除动作" },
-    { "table": "Config_Furniture", "cols": ["ID","Name_Local","BagId","FurnitureFunc","RemoveFunc","RemoveGet","Story"], "invariant": "识别容器、可拆家具与拆料清单、拾取型家具(1765)及家具剧情" },
-    { "table": "Config_FurnitureFunc", "accessor": "Get_Config_FurnitureFunc", "cols": ["FuncType","ActionIds","BtnName_Local"], "invariant": "FuncType 7/8/9 排除跳图与载具；BtnName_Local 区分撬/解锁" },
-    { "table": "Config_Item", "accessor": "Get_Config_Item", "cols": ["Life"], "invariant": "拆除家具发放材料时读取物品保质期 Life" },
-    { "table": "Config_MapPoint", "accessor": "Get_Config_MapPoint", "cols": ["PointCategory"], "invariant": "PointCategory==2 判定野外探索地图" }
+    { "table": "Config_Furniture", "cols": ["ID","Name_Local","BagId","FurnitureFunc","RemoveGet","Story"], "invariant": "识别容器、可拆家具与拆料清单、拾取型家具(1765)及家具剧情" },
+    { "table": "Config_FurnitureFunc", "accessor": "Get_Config_FurnitureFunc", "cols": ["FuncType","ActionIds","BtnName_Local","VisibilityConditionSetId","ConditionSetId","RewardSetId"], "invariant": "FuncType 7/8/9 排除跳图与载具；BtnName_Local/ConditionSet/RewardSet 区分开锁器(20320)与撬棍(20330)容器及解锁标签" },
+    { "table": "Config_ConditionSet", "accessor": "Get_Config_ConditionSet", "cols": ["EventTag","EventNoTag","BagRequire","ItemNeed"], "invariant": "读取上锁/需撬开容器的解锁标签(EventNoTag)、道具需求(20320/20330)及任务容器/可拆家具的前置任务门控(EventTag)" },
+    { "table": "Config_Item", "accessor": "Get_Config_Item", "cols": ["Life"], "invariant": "拆除家具发放材料或退回开锁器时读取物品保质期 Life" },
+    { "table": "Config_MapPoint", "accessor": "Get_Config_MapPoint", "cols": ["PointCategory"], "invariant": "PointCategory==2 判定野外探索地图" },
+    { "table": "Config_Story", "accessor": "Get_Config_Story", "cols": ["RewardSetId"], "invariant": "读取剧情关联奖励集以识别会触发事件的家具剧情" },
+    { "table": "Config_RewardSet", "accessor": "Get_Config_RewardSet", "cols": ["ItemCost","ItemChange","ActiveEvent","ActiveStory","UnlockSystem","AddTag","UnlockProductionCraft"], "invariant": "区分普通看图/蓝图剧情与带关联事件/标签的家具剧情，识别开锁器消耗、容器解锁标签及任务容器/可拆家具的剧情副作用" }
   ],
   "enums": [
     { "type": "GameCore.HotUpdate.WorldStateType", "used": [2], "why": "仅在灾后世界(PostDisaster=2)激活" },
@@ -32,6 +38,6 @@
   "chains": [
     "EventDispatcher(LoadingEnd/BattleLoadReady/MapJumpFinished/UpdateMapConfigId/DisasterTransitionStart) -> Injector.FlushSync -> CoreUI1 注入与按钮显隐",
     "CoreUI1 postMessage(EL_LOOT) -> WebUIVm.RegisterCallback / IWebView.MessageEmitted -> LootEngine.Scan/Run -> DropItemManager/ItemManager/AE_DisableFurniture",
-    "LootStories.QueueStories -> Ac_TriggerUI_Open -> PromptTrigger_StoryCompleted / ResumeBattleLogic 串联翻页"
+    "LootStories.QueueStories -> Ac_TriggerUI_Open -> PromptTrigger_StoryCompleted / ResumeBattleLogic / DynamicEvent_ChoiceSelected / DynamicEvent_EndResult / DynamicEvent_ChoiceUIClosed 串行等待关联事件收尾后再翻页"
   ]
 }

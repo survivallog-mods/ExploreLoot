@@ -26,7 +26,7 @@
         + '#ellAsk .ell-btn:active{transform:translateY(1px);}'
         + '#ellAsk button:focus-visible,#ellLootBtn:focus-visible{outline:2px solid currentColor;outline-offset:2px;}'
         + '#ellLootBtn:disabled{opacity:0.5;filter:none!important;transform:none!important;cursor:default;}'
-        + '#ellToast{position:fixed;top:16vh;left:50%;transform:translateX(-50%);z-index:10001;display:none;box-sizing:border-box;max-width:80vw;padding:10px 18px;background:linear-gradient(168deg,rgba(34,34,36,0.95) 0%,rgba(20,20,22,0.97) 100%);border:1px solid rgba(255,255,255,0.15);border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,0.5);color:#ddd;font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif;font-size:15px;line-height:1.5;white-space:nowrap;pointer-events:none;opacity:1;transition:opacity 180ms ease;}'
+        + '#ellToast{position:fixed;top:16vh;left:50%;transform:translateX(-50%);z-index:10001;display:none;box-sizing:border-box;max-width:86vw;padding:10px 18px;background:linear-gradient(168deg,rgba(34,34,36,0.95) 0%,rgba(20,20,22,0.97) 100%);border:1px solid rgba(255,255,255,0.15);border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,0.5);color:#ddd;font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif;font-size:15px;line-height:1.5;text-align:center;pointer-events:none;opacity:1;transition:opacity 180ms ease;}'
         + '#ellToast.ell-toast-out{opacity:0;transition:opacity 120ms ease;}';
 
     var wrap = null;
@@ -67,10 +67,11 @@
         var openPry = !(a && a.openPry === false);
         var text = '将拾取本区域所有已加载楼层中地上和容器里的物品';
         if (openLock && openPry) text += '（含上锁容器，不消耗开锁器和撬棍）';
-        else if (openPry) text += '（上锁的容器不动，需撬开的不用撬棍直接打开）';
-        else if (openLock) text += '（需撬开的容器不动，上锁的不用开锁器直接打开）';
-        else text += '（上锁和需撬开的容器不动）';
+        else if (openPry) text += '（上锁容器正常消耗开锁器，需撬开的不用撬棍直接打开）';
+        else if (openLock) text += '（上锁容器不用开锁器直接打开，需撬开的需带 1 把撬棍且不消耗）';
+        else text += '（上锁容器正常消耗开锁器，需撬开的需带 1 把撬棍且不消耗）';
         if (a && a.demolishOn) text += '，并拆除所有带拆除操作的家具（含障碍物和门），材料直接进背包';
+        if (a && a.autoStory) text += '，并逐段自动打开家具剧情（注意：自动触发存在跳过或无法触发部分剧情的风险）';
         return text + '。';
     }
 
@@ -85,7 +86,7 @@
         $('ellAsk').style.display = 'flex';
     }
 
-    function showToast(text) {
+    function showToast(text, duration) {
         ensureOverlay();
         if (!overlay) return;
         var t = $('ellToast');
@@ -97,7 +98,7 @@
         toastTimer = setTimeout(function () {
             t.classList.add('ell-toast-out');
             toastOutTimer = setTimeout(function () { t.style.display = 'none'; }, TOAST_OUT_MS);
-        }, TOAST_MS);
+        }, duration || TOAST_MS);
     }
 
     function resultText(r) {
@@ -107,13 +108,25 @@
         var left = r.left | 0;
         var kept = r.kept | 0;
         var story = r.story | 0;
-        var text = (picked === 0 && demolished === 0 && story === 0) ? '背包已满，物品留在原地' : '拾取 ' + picked + ' 件';
-        if (trunk > 0) text += '，其中载具 ' + trunk + ' 件';
-        if (demolished > 0) text += '，拆除 ' + demolished + ' 件家具';
-        if (left > 0) text += '，' + left + ' 件留在原处';
-        if (kept > 0) text += '，' + kept + ' 件家具未拆';
-        if (story > 0) text += '，已打开 ' + story + ' 段剧情';
-        return text;
+        var lpUsed = r.lpUsed | 0;
+        var lpMiss = r.lpMiss | 0;
+        var pryMiss = r.pryMiss | 0;
+        var parts = [];
+        if (picked === 0 && demolished === 0 && story === 0) {
+            if (left > 0 || kept > 0 || (lpMiss === 0 && pryMiss === 0)) parts.push('背包已满，物品留在原地');
+        } else {
+            var main = '拾取 ' + picked + ' 件';
+            if (trunk > 0) main += '，其中载具 ' + trunk + ' 件';
+            parts.push(main);
+            if (lpUsed > 0) parts.push('消耗 ' + lpUsed + ' 个开锁器');
+            if (demolished > 0) parts.push('拆除 ' + demolished + ' 件家具');
+            if (left > 0) parts.push(left + ' 件留在原处');
+            if (kept > 0) parts.push(kept + ' 件家具未拆');
+        }
+        if (lpMiss > 0) parts.push('开锁器不足，' + lpMiss + ' 个加锁柜子未开');
+        if (pryMiss > 0) parts.push('缺少撬棍，' + pryMiss + ' 个需撬开容器未开');
+        if (story > 0) parts.push('已打开 ' + story + ' 段剧情');
+        return parts.join('，');
     }
 
     function ensureOverlay() {
@@ -209,7 +222,8 @@
     window.__elResult = function (r) {
         closeAsk();
         setBusy(false);
-        showToast(resultText(r || {}));
+        r = r || {};
+        showToast(resultText(r), ((r.lpMiss | 0) > 0 || (r.pryMiss | 0) > 0) ? 4500 : TOAST_MS);
     };
 
     window.__elToast = function (t) {

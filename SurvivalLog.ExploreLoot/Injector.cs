@@ -57,6 +57,9 @@ internal static class Injector
     private static Il2CppSystem.Action _disasterTransitionHandler;
     private static Il2CppSystem.Action<int> _storyDoneHandler;
     private static Il2CppSystem.Action _battleResumedHandler;
+    private static Il2CppSystem.Action<int, int> _eventChoiceSelectedHandler;
+    private static Il2CppSystem.Action<int> _eventEndResultHandler;
+    private static Il2CppSystem.Action _eventUiClosedHandler;
     private static Il2CppSystem.EventHandler<EventArgs<string>> _webMessageHandler;
     private static Il2CppSystem.Action<string> _coreUiCallbackHandler;
 
@@ -108,6 +111,9 @@ internal static class Injector
             _disasterTransitionHandler ??= DelegateSupport.ConvertDelegate<Il2CppSystem.Action>(new Action(OnDisasterTransition));
             _storyDoneHandler ??= DelegateSupport.ConvertDelegate<Il2CppSystem.Action<int>>(new Action<int>(LootStories.OnStoryDone));
             _battleResumedHandler ??= DelegateSupport.ConvertDelegate<Il2CppSystem.Action>(new Action(LootStories.OnBattleResumed));
+            _eventChoiceSelectedHandler ??= DelegateSupport.ConvertDelegate<Il2CppSystem.Action<int, int>>(new Action<int, int>(LootStories.OnEventChoiceSelected));
+            _eventEndResultHandler ??= DelegateSupport.ConvertDelegate<Il2CppSystem.Action<int>>(new Action<int>(LootStories.OnEventEndResult));
+            _eventUiClosedHandler ??= DelegateSupport.ConvertDelegate<Il2CppSystem.Action>(new Action(LootStories.OnEventUiClosed));
 
             ed.RegisterNotify_Global(EventEntityId, EnumNotify_Common.LoadingEnd, _loadingEndHandler);
             ed.RegisterNotify_Global(EventEntityId, EnumNotify_Lifecycle.BattleLoadReady, _battleLoadReadyHandler);
@@ -116,6 +122,9 @@ internal static class Injector
             ed.RegisterNotify_Global(EventEntityId, EnumNotify_Disaster.DisasterTransitionStart, _disasterTransitionHandler);
             ed.RegisterNotify_Global<int>(EventEntityId, EnumNotify_Guide.PromptTrigger_StoryCompleted, _storyDoneHandler);
             ed.RegisterNotify_Global(EventEntityId, EnumNotify_Lifecycle.ResumeBattleLogic, _battleResumedHandler);
+            ed.RegisterNotify_Global<int, int>(EventEntityId, EnumNotify_DynamicEvent.DynamicEvent_ChoiceSelected, _eventChoiceSelectedHandler);
+            ed.RegisterNotify_Global<int>(EventEntityId, EnumNotify_DynamicEvent.DynamicEvent_EndResult, _eventEndResultHandler);
+            ed.RegisterNotify_Global(EventEntityId, EnumNotify_DynamicEvent.DynamicEvent_ChoiceUIClosed, _eventUiClosedHandler);
             _dispatcherPtr = ed.Pointer;
         }
         catch (Exception e) { WarnOnce(ref _warnHook, "游戏事件注册异常", e); }
@@ -408,13 +417,16 @@ internal static class Injector
     {
         Push("__elAsk", "{\"ground\":" + r.Ground + ",\"box\":" + r.Box + ",\"demolish\":" + r.Demolish + ",\"trunk\":" + Bool(r.HasTrunk)
             + ",\"demolishOn\":" + Bool(ExploreLootPlugin.DemolishFurniture.Value)
-            + ",\"openLock\":" + Bool(ExploreLootPlugin.OpenLocked.Value) + ",\"openPry\":" + Bool(ExploreLootPlugin.OpenPried.Value) + "}");
+            + ",\"openLock\":" + Bool(ExploreLootPlugin.OpenLocked.Value) + ",\"openPry\":" + Bool(ExploreLootPlugin.OpenPried.Value)
+            + ",\"autoStory\":" + Bool(ExploreLootPlugin.AutoStory.Value) + "}");
     }
 
     internal static void PushResult(LootResult r)
     {
         Push("__elResult", "{\"bag\":" + r.Bag + ",\"trunk\":" + r.TrunkCount + ",\"demolished\":" + r.Demolished
-            + ",\"left\":" + r.Left + ",\"kept\":" + r.Kept + ",\"story\":" + r.Story + ",\"ms\":" + r.Ms + "}");
+            + ",\"left\":" + r.Left + ",\"kept\":" + r.Kept + ",\"story\":" + r.Story
+            + ",\"lpUsed\":" + r.LockpickUsed + ",\"lpMiss\":" + r.LockpickShort + ",\"pryMiss\":" + r.CrowbarShort
+            + ",\"ms\":" + r.Ms + "}");
     }
 
     internal static void PushDiag(string text)

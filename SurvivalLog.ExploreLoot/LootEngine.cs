@@ -22,6 +22,9 @@ internal sealed class LootResult
     public int Left;
     public int Kept;
     public int Story;
+    public int LockpickUsed;
+    public int LockpickShort;
+    public int CrowbarShort;
     public long Ms;
 }
 
@@ -123,9 +126,10 @@ internal static class LootEngine
             sw.Stop();
         }
         r.Ms = sw.ElapsedMilliseconds;
-        if (r.Bag + r.TrunkCount + r.Demolished + r.Story + r.Left + r.Kept == 0) return Fail("empty");
+        if (r.Bag + r.TrunkCount + r.Demolished + r.Story + r.Left + r.Kept + r.LockpickShort + r.CrowbarShort == 0) return Fail("empty");
         ExploreLootPlugin.Log.LogInfo("[ElLoot] 完成 背包=" + r.Bag + " 载具=" + r.TrunkCount + " 拆除=" + r.Demolished + " 材料=" + r.MatCount
-            + " 留原处=" + r.Left + " 未拆=" + r.Kept + " 剧情=" + r.Story + " 耗时=" + r.Ms + "ms");
+            + " 留原处=" + r.Left + " 未拆=" + r.Kept + " 剧情=" + r.Story + " 耗开锁器=" + r.LockpickUsed
+            + " 缺开锁器=" + r.LockpickShort + " 缺撬棍=" + r.CrowbarShort + " 耗时=" + r.Ms + "ms");
         return r;
     }
 
@@ -165,11 +169,37 @@ internal static class LootEngine
 
     private static void TakeBoxes(LootContext ctx, LootSnapshot snap, LootResult r)
     {
-        foreach (var f in snap.Boxes)
+        TakeBoxesByKind(ctx, snap, r, BoxLockKind.None);
+        TakeBoxesByKind(ctx, snap, r, BoxLockKind.Pry);
+        TakeBoxesByKind(ctx, snap, r, BoxLockKind.Lock);
+    }
+
+    private static void TakeBoxesByKind(LootContext ctx, LootSnapshot snap, LootResult r, BoxLockKind kind)
+    {
+        bool freeLock = ExploreLootPlugin.OpenLocked.Value;
+        bool freePry = ExploreLootPlugin.OpenPried.Value;
+        foreach (var entry in snap.Boxes)
         {
+            if (entry.LockKind != kind) continue;
+            var f = entry.Furn;
             long owner = 0;
             try { owner = f.InstanceId; } catch { }
             if (owner == 0) continue;
+
+            if (kind == BoxLockKind.Pry && !freePry && !LootLocks.HasItem(ctx, LootLocks.CrowbarItemId))
+            {
+                r.CrowbarShort++;
+                continue;
+            }
+            long lockpickOwner = 0;
+            if (kind == BoxLockKind.Lock && !freeLock)
+            {
+                if (!LootLocks.TryConsumeOne(ctx, LootLocks.LockpickItemId, out lockpickOwner))
+                {
+                    r.LockpickShort++;
+                    continue;
+                }
+            }
 
             bool locked = false;
             try { locked = f.IsBagLocked; } catch { }
@@ -202,8 +232,14 @@ internal static class LootEngine
                     {
                         f.HasSearched = true;
                         if (locked) f.IsBagLocked = false;
+                        LootLocks.MarkUnlocked(ctx, entry.UnlockTags);
+                        if (lockpickOwner != 0) r.LockpickUsed++;
                     }
-                    else if (locked) f.IsBagLocked = true;
+                    else
+                    {
+                        if (locked) f.IsBagLocked = true;
+                        if (lockpickOwner != 0) LootDemolish.RestoreSingle(ctx, lockpickOwner, LootLocks.LockpickItemId);
+                    }
                 }
                 catch (Exception e) { WarnOnce("容器状态收尾失败 owner=" + owner + ": " + e.Message); }
             }
